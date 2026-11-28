@@ -875,11 +875,11 @@ class DailyApiTests(TestCase):
         self.assertEqual(response["Content-Type"], "text/csv")
         self.assertIn("attachment;", response["Content-Disposition"])
         lines = response.content.decode().strip().splitlines()
-        self.assertEqual(lines[0], "event,date,in,out,net,peak_inside,peak_at")
+        self.assertEqual(lines[0], "event,date,in,out,net,visits,at_least,agreement,peak_inside,peak_at")
         # Four arrivals, none of whom left, so all four were inside at once.
         row = next(csv.reader([lines[1]]))
         self.assertEqual(row[:6], ["All events", "2026-03-03", "4", "0", "4", "4"])
-        self.assertEqual(lines[2], "All events,2026-03-04,0,0,0,0,")
+        self.assertEqual(lines[2], "All events,2026-03-04,0,0,0,0,0,1.0,0,")
 
     def test_bad_date_is_400(self):
         response = self.client.get("/api/v1/daily/?start=07-03-2026")
@@ -2809,7 +2809,7 @@ class PeakApiTests(TestCase):
         body = response.content.decode()
         header, first = body.splitlines()[0], body.splitlines()[1]
 
-        self.assertEqual(header, "event,date,in,out,net,peak_inside,peak_at")
+        self.assertEqual(header, "event,date,in,out,net,visits,at_least,agreement,peak_inside,peak_at")
         self.assertIn(",2,", first)
 
 
@@ -7167,3 +7167,111 @@ class LatePickupTests(TestCase):
         self.assertEqual(LATE_PICKUP_WIDTHS, 2.0)
         readme = (pathlib.Path(settings.BASE_DIR) / "README.md").read_text()
         self.assertIn("late_pickups", readme)
+
+
+class AttendanceEstimateTests(TestCase):
+    """One figure from two that disagree, and how sure it is.
+
+    A day that starts and ends empty saw as many arrivals as departures, so
+    in and out measure the same thing. Every error measured on real footage
+    except identity swaps loses people, and swaps now have a guard, so the
+    larger number is the one nearer the truth.
+    """
+
+    def estimate(self, a, b):
+        from counter.attendance import estimate
+
+        return estimate(a, b)
+
+    def test_agreement_means_confidence(self):
+        s = self.estimate(100, 100)
+        self.assertEqual(s["visits"], 100)
+        self.assertEqual(s["uncertain_by"], 0)
+        self.assertEqual(s["agreement"], 1.0)
+        self.assertTrue(s["trustworthy"])
+
+    def test_the_larger_number_is_the_estimate(self):
+        # Undercounting dominates; see the module docstring.
+        self.assertEqual(self.estimate(29, 53)["visits"], 53)
+        self.assertEqual(self.estimate(53, 29)["visits"], 53)
+
+    def test_the_smaller_number_is_reported_as_a_floor(self):
+        self.assertEqual(self.estimate(29, 53)["at_least"], 29)
+
+    def test_a_wide_disagreement_is_not_trustworthy(self):
+        s = self.estimate(29, 53)
+        self.assertFalse(s["trustworthy"])
+        self.assertLess(s["agreement"], 0.6)
+
+    def test_a_small_disagreement_still_is(self):
+        self.assertTrue(self.estimate(100, 95)["trustworthy"])
+        self.assertFalse(self.estimate(100, 85)["trustworthy"])
+
+    def test_an_empty_day_does_not_divide_by_zero(self):
+        s = self.estimate(0, 0)
+        self.assertEqual(s["visits"], 0)
+        self.assertEqual(s["agreement"], 1.0)
+        self.assertFalse(s["trustworthy"])
+
+    def test_none_is_treated_as_nothing_counted(self):
+        self.assertEqual(self.estimate(None, None)["visits"], 0)
+
+    def test_the_description_says_what_to_do(self):
+        from counter.attendance import describe, estimate
+
+        self.assertIn("about 100", describe(estimate(100, 100)))
+        poor = describe(estimate(29, 53))
+        self.assertIn("between 29 and 53", poor)
+        self.assertIn("needs attention", poor)
+        self.assertIn("nothing counted", describe(estimate(0, 0)))
+
+    def test_it_says_visits_not_visitors(self):
+        # One person in, out and back is three crossings and two visits,
+        # and no camera at a door can tell that from two people.
+        from counter import attendance
+
+        self.assertIn("visits", attendance.estimate.__doc__)
+        self.assertIn("not people", attendance.estimate.__doc__)
+
+
+class AttendanceIsReportedTests(TestCase):
+    """The estimate has to reach the report, or it helps nobody."""
+
+    def setUp(self):
+        from counter.models import Camera, Crossing
+        from django.utils import timezone
+
+        cam = Camera.objects.create(name="door", source="0")
+        now = timezone.now()
+        for _ in range(7):
+            Crossing.objects.create(camera=cam, direction="in", track_id=1,
+                                    occurred_at=now)
+        for _ in range(5):
+            Crossing.objects.create(camera=cam, direction="out", track_id=2,
+                                    occurred_at=now)
+
+    def test_the_daily_report_carries_it(self):
+        from counter.reports import daily_counts
+
+        today = [r for r in daily_counts(days=1) if r["in"] or r["out"]]
+        self.assertTrue(today)
+        row = today[0]
+        self.assertEqual(row["visits"], 7)
+        self.assertEqual(row["at_least"], 5)
+        self.assertIn("agreement", row)
+
+    def test_the_csv_has_the_columns(self):
+        response = self.client.get("/api/v1/daily/?days=1&format=csv")
+        header = response.content.decode().splitlines()[0]
+        for column in ("visits", "at_least", "agreement"):
+            self.assertIn(column, header)
+
+    def test_the_csv_numbers_match_the_report(self):
+        rows = self.client.get("/api/v1/daily/?days=1&format=csv")
+        lines = rows.content.decode().splitlines()
+        header = lines[0].split(",")
+        body = [l.split(",") for l in lines[1:] if l]
+        today = [r for r in body if r[header.index("in")] != "0"]
+        self.assertTrue(today)
+        self.assertEqual(today[0][header.index("visits")], "7")
+        self.assertEqual(today[0][header.index("at_least")], "5")

@@ -681,6 +681,47 @@ well-framed one.
 So: zoom when people are small and the action is confined. Do not zoom to
 "focus" on a doorway that people walk around.
 
+### How many visitors was that, then
+
+A day that starts empty and ends empty saw as many arrivals as departures.
+So `in` and `out` are two measurements of one number, and **the gap between
+them is the clearest evidence available of how wrong the day is**. A day
+with 412 in and 408 out is worth quoting. A day with 29 in and 53 out is
+not, whichever number you pick.
+
+Which one to believe is not a coin toss. Of every error measured on real
+footage here, only one invents a crossing:
+
+| | effect | measured |
+|---|---|---|
+| Late pickups | entry lost, exit still counted | 3 of 19 tracks |
+| Crowding past 62% overlap | both lost | 50 people counted as 25 |
+| Small subjects | both lost | 45% found at 121px tall |
+| Identity swaps | crossings invented | 9 on one clip -- now guarded |
+
+Three lose people, one invents them, and the inventing one has a guard that
+was measured to remove it. So **the larger of the two numbers is the one
+nearer the truth**, and the smaller is a floor rather than an answer.
+
+The daily report and its CSV carry three extra columns:
+
+    visits       the figure to quote: the larger of in and out
+    at_least     the floor: the smaller
+    agreement    1.0 when they match, lower as they diverge
+
+Below about 0.9, treat the day as a range rather than a number and go and
+look at the camera -- that is a line in the wrong place or people being
+detected too late, not noise to be averaged away.
+
+Two things the figure is not. It counts **visits, not visitors**: somebody
+who comes in, leaves and comes back is two visits, and no camera at a door
+can tell that from two different people. And it is a judgement from the
+measured error modes, not a calibration against a day counted by hand --
+which remains the one experiment this project has never run.
+
+For how full the room got rather than how many came through, use
+`peak_inside`, which is a different question with a different answer.
+
 ### Arrivals nobody saw
 
 A track first seen past the line is not counted, and that is correct -- the

@@ -481,11 +481,14 @@ def daily_report(request):
         # once it is off the dashboard and in somebody's spreadsheet.
         scope = event.name if event is not None else ALL_EVENTS
         writer = csv.writer(response)
-        writer.writerow(["event", "date", "in", "out", "net",
-                         "peak_inside", "peak_at"])
+        # The same columns and the same row builder the admin export uses,
+        # so the two downloads cannot drift apart. visits is the figure to
+        # quote, at_least the floor, agreement how far in and out were.
+        from .exports import DAILY_COLUMNS, daily_row
+
+        writer.writerow(DAILY_COLUMNS)
         for row in rows:
-            writer.writerow([scope, row["date"], row["in"], row["out"],
-                             row["net"], row["peak"], row["peak_at"] or ""])
+            writer.writerow(daily_row(scope, row))
         return response
 
     return Response({

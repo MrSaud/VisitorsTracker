@@ -15,7 +15,28 @@ from django.http import HttpResponse
 
 from .reports import daily_counts, resolve_range
 
-DAILY_COLUMNS = ["event", "date", "in", "out", "net", "peak_inside", "peak_at"]
+# One definition, used by the admin export and by the API. They used to
+# build this separately and a test caught them drifting apart the moment a
+# column was added.
+DAILY_COLUMNS = ["event", "date", "in", "out", "net",
+                 "visits", "at_least", "agreement",
+                 "peak_inside", "peak_at"]
+
+
+def daily_row(event_name, row):
+    """One CSV line, in the order DAILY_COLUMNS declares."""
+    return [
+        event_name,
+        row["date"],
+        row["in"],
+        row["out"],
+        row["net"],
+        row["visits"],
+        row["at_least"],
+        row["agreement"],
+        row.get("peak", ""),
+        row.get("peak_at") or "",
+    ]
 
 # What the event column says when the export is not scoped to one. A blank
 # reads as missing data; this reads as what it is.
@@ -54,15 +75,7 @@ def write_daily_csv(response, pairs):
     writer = csv.writer(response)
     writer.writerow(DAILY_COLUMNS)
     for event_name, row in pairs:
-        writer.writerow([
-            event_name,
-            row["date"],
-            row["in"],
-            row["out"],
-            row["net"],
-            row.get("peak", ""),
-            row.get("peak_at") or "",
-        ])
+        writer.writerow(daily_row(event_name, row))
     return response
 
 

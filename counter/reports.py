@@ -12,6 +12,7 @@ from django.db.models.functions import ExtractHour, TruncDate
 from django.utils import timezone
 
 from .daywindow import occupancy_window_start
+from .attendance import estimate as estimate_attendance
 from .models import Crossing
 from .vision import DIRECTION_IN, DIRECTION_OUT
 
@@ -100,11 +101,18 @@ def daily_counts(start=None, end=None, days=DEFAULT_DAYS, camera=None, event=Non
         total_in = bucket.get(DIRECTION_IN, 0)
         total_out = bucket.get(DIRECTION_OUT, 0)
         peak = peaks.get(cursor) or {}
+        # Two measurements of one quantity, since a day that starts and
+        # ends empty saw as many arrivals as departures. How far apart they
+        # are is the best evidence available of how wrong the day is.
+        attendance = estimate_attendance(total_in, total_out)
         report.append({
             "date": cursor.isoformat(),
             "in": total_in,
             "out": total_out,
             "net": total_in - total_out,
+            "visits": attendance["visits"],
+            "at_least": attendance["at_least"],
+            "agreement": attendance["agreement"],
             # The busiest moment of the day, which "in" cannot show: 400
             # visitors through the door is a different problem if they came
             # in ones and twos than if 300 were inside at once.
