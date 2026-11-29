@@ -78,6 +78,12 @@ hiddenimports = (
         "rest_framework.apps",
         "corsheaders.apps",
         "counter.apps",
+        # The native window imports these inside functions, where
+        # PyInstaller's static analysis does not see them.
+        "tkinter",
+        "tkinter.ttk",
+        "PIL.ImageTk",
+        "PIL.Image",
     ]
 )
 
@@ -100,8 +106,11 @@ a = Analysis(
     runtime_hooks=[],
     # Torch arrives with ultralytics during export_model and is not needed
     # at run time; left in, it adds gigabytes.
+    # tkinter is no longer excluded: counter/native.py draws the native
+    # window with it. It is already inside the interpreter this app ships,
+    # so including it costs a few MB, where Qt would cost a few hundred.
     excludes=["torch", "torchvision", "ultralytics", "matplotlib",
-              "tkinter", "PySide6", "PyQt5", "PyQt6", "IPython", "pytest"],
+              "PySide6", "PyQt5", "PyQt6", "IPython", "pytest"],
     noarchive=False,
 )
 

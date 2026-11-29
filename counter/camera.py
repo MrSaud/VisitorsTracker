@@ -180,6 +180,10 @@ class CounterWorker(threading.Thread):
         self._stop_event = threading.Event()
         self._condition = threading.Condition()
         self._jpeg: bytes | None = None
+        # The annotated frame as an array. Kept alongside the JPEG so a
+        # window in this process can have it without an encode/decode
+        # round trip, and so the encode only happens if HTTP asks.
+        self._frame = None
         self._frame_seq = 0
 
         self.lease_owner = process_token()
@@ -215,15 +219,25 @@ class CounterWorker(threading.Thread):
             self.join(timeout=timeout)
 
     def snapshot(self) -> bytes | None:
+        """The current frame as JPEG, for HTTP."""
         with self._condition:
-            return self._jpeg
+            return self._encoded()
+
+    def latest_frame(self):
+        """The current frame as it is, for a window in this process.
+
+        No encode, no HTTP, no decode -- which is the whole reason a native
+        window is lighter on the camera than a browser one.
+        """
+        with self._condition:
+            return self._frame, self._frame_seq
 
     def wait_for_frame(self, last_seq: int, timeout: float = FRAME_WAIT_TIMEOUT):
         """Block until a frame newer than ``last_seq`` exists."""
         with self._condition:
             if self._frame_seq <= last_seq:
                 self._condition.wait(timeout=timeout)
-            return self._jpeg, self._frame_seq
+            return self._encoded(), self._frame_seq
 
     @property
     def seconds_since_frame(self):
@@ -506,15 +520,29 @@ class CounterWorker(threading.Thread):
     # -- internals --------------------------------------------------------
 
     def _publish(self, frame):
-        ok, buffer = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
-        if not ok:
-            return
+        """Hand the annotated frame to whoever is watching.
+
+        The frame is kept as it is and turned into JPEG only when somebody
+        asks for JPEG. It used to be encoded on every frame regardless --
+        0.9ms each, 20 times a second, whether anyone had the page open or
+        not. A native window wants the array anyway, and encoding for a
+        viewer that is not there is work taken from the counting.
+        """
         now = time.time()
         with self._condition:
-            self._jpeg = buffer.tobytes()
+            self._frame = frame
+            self._jpeg = None            # stale; encoded again on demand
             self._frame_seq += 1
             self.last_frame_at = now
             self._condition.notify_all()
+
+    def _encoded(self):
+        """JPEG bytes for the frame now held. Caller holds the lock."""
+        if self._jpeg is None and self._frame is not None:
+            ok, buffer = cv2.imencode(
+                ".jpg", self._frame, [int(cv2.IMWRITE_JPEG_QUALITY), 75])
+            self._jpeg = buffer.tobytes() if ok else None
+        return self._jpeg
 
     def _current_event_id(self):
         """Which event, if any, is running for this camera right now."""
@@ -600,10 +628,17 @@ class WorkerRegistry:
         for worker in workers:
             worker.stop()
 
-    def stats(self) -> list:
+    def workers(self) -> list:
+        """Every worker currently registered.
+
+        stats() summarises them for JSON; a window in this process wants
+        the workers themselves, to take frames without an encode.
+        """
         with self._lock:
-            workers = list(self._workers.values())
-        return [worker.stats() for worker in workers]
+            return list(self._workers.values())
+
+    def stats(self) -> list:
+        return [worker.stats() for worker in self.workers()]
 
 
 REGISTRY = WorkerRegistry()

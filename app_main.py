@@ -18,6 +18,7 @@ pass, and the staff-only controls are unreachable for good.
 A checkout needs none of this: manage.py is right there.
 """
 
+import os
 import sys
 
 
@@ -79,7 +80,24 @@ def wants_a_reader(argv):
     return not any(a in ("--noinput", "--no-input") for a in argv)
 
 
+# Which window to open. "native" is Tk with no web server in it; the
+# default is the web version in a webview. Chosen by argument or by
+# environment so the same binary can do either without a second build.
+NATIVE_ARGS = {"native", "--native"}
+
+
+def wants_native(argv) -> bool:
+    if len(argv) > 1 and argv[1] in NATIVE_ARGS:
+        return True
+    return os.environ.get("VISITORSTRACKER_UI", "").strip().lower() == "native"
+
+
 def main():
+    if wants_native(sys.argv):
+        from counter.native import main as run_native
+
+        raise SystemExit(run_native())
+
     if len(sys.argv) > 1:
         console = attach_console()
         from counter.desktop import production_defaults
