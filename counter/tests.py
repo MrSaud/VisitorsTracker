@@ -7594,6 +7594,34 @@ class NativeWindowTests(TestCase):
         self.assertEqual(figures["in"].value.text(), "12")
         self.assertEqual(figures["out"].value.text(), "5")
 
+    def test_an_empty_day_is_not_reported_as_a_disagreement(self):
+        # 0 in and 0 out agree. The status line said they disagreed,
+        # which on a wall-mounted screen reads as a broken camera.
+        from counter.models import Crossing
+
+        Crossing.objects.all().delete()
+        dashboard = self.window.dashboard
+        dashboard.reload()
+        self.assertEqual(dashboard.figures["in"].value.text(), "0")
+        self.assertNotIn("disagree", self.window.status.text())
+        self.assertIn("Nothing counted yet", self.window.status.text())
+
+    def test_a_day_that_really_does_disagree_still_says_so(self):
+        # 12 in against 5 out is a disagreement, and the fix for the
+        # empty day must not have swallowed the warning with it.
+        self.window.dashboard.reload()
+        self.assertIn("disagree", self.window.status.text())
+
+    def test_a_day_whose_counts_agree_is_worth_quoting(self):
+        from counter.models import Crossing
+
+        Crossing.objects.filter(direction="in").exclude(
+            pk__in=list(Crossing.objects.filter(direction="in")
+                        .values_list("pk", flat=True)[:5])).delete()
+        self.window.dashboard.reload()
+        self.assertEqual(self.window.dashboard.figures["in"].value.text(), "5")
+        self.assertIn("quoting", self.window.status.text())
+
     def test_the_dashboard_opens_on_today(self):
         # The figure wanted off a screen is almost always the one from the
         # day you are standing in.

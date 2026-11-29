@@ -228,9 +228,16 @@ class DashboardPanel(QtWidgets.QWidget):
         self.figures["agreement"].set(f"{overall['agreement']:.2f}")
         span = ("Today" if len(self.rows) == 1
                 else f"{len(self.rows)} days")
-        self.say(f"{span}. "
-                 + ("Figures worth quoting." if overall["trustworthy"]
-                    else "In and out disagree; see 'Checking accuracy'."))
+        # Nothing counted is not a disagreement: 0 and 0 agree. Saying
+        # otherwise put "In and out disagree" on an idle screen, which
+        # reads as a fault in the counting rather than a quiet day.
+        if not total_in and not total_out:
+            verdict = "Nothing counted yet."
+        elif overall["trustworthy"]:
+            verdict = "Figures worth quoting."
+        else:
+            verdict = "In and out disagree; see 'Checking accuracy'."
+        self.say(f"{span}. {verdict}")
 
     def default_filename(self):
         from .reports import resolve_range
