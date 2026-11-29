@@ -292,6 +292,16 @@ writes it. It reads the same report and writes the same columns as both
 web downloads, byte for byte, so there is one definition of a day's
 figures rather than a second that can drift.
 
+**Export crossings** is the other file: one row per crossing rather than
+per day, with the camera, the time, the direction, the track id and what
+the detector measured -- confidence, where along the line they crossed,
+speed and box size. The daily export says how many; this says which, and
+is what a hand count gets compared against when in and out disagree. It
+follows the same range as the dashboard and takes an event filter beside
+the button, defaulting to all of them. It is byte for byte the file
+`/api/v1/crossings/` serves for the same window, from the same code, for
+the same reason as above.
+
 Settings has two halves. Cameras adds,
 edits and starts cameras: name, source, active, line position and
 orientation, direction, and the four zoom values. Saving restarts that

@@ -7660,6 +7660,159 @@ class NativeWindowTests(TestCase):
             self.window.dashboard.export()
         self.assertIn("cancelled", self.window.status.text())
 
+    # -- the per-crossing export -----------------------------------------
+
+    def two_events(self):
+        """Two events with a crossing each, to filter between."""
+        from datetime import timedelta
+
+        from counter.models import Crossing, Event
+
+        now = timezone.now()
+        morning = Event.objects.create(name="Morning", starts_at=now,
+                                       ends_at=now + timedelta(hours=1))
+        evening = Event.objects.create(name="Evening",
+                                       starts_at=now + timedelta(hours=1),
+                                       ends_at=now + timedelta(hours=2))
+        Crossing.objects.create(camera=self.camera, direction="in",
+                                track_id=501, occurred_at=now, event=morning,
+                                confidence=0.91, line_offset=12.5)
+        Crossing.objects.create(camera=self.camera, direction="out",
+                                track_id=502, occurred_at=now, event=evening)
+        self.window.dashboard.load_events()
+        return morning, evening
+
+    def test_the_crossings_csv_is_the_one_the_web_version_sends(self):
+        self.two_events()
+        dashboard = self.window.dashboard
+        dashboard.range_choice.setCurrentText("30 days")
+        dashboard.reload()
+        with tempfile.TemporaryDirectory() as tmp:
+            native = pathlib.Path(tmp) / "crossings.csv"
+            written = dashboard.write_crossings(native)
+            web = self.client.get("/api/v1/crossings/?days=30").content
+            self.assertEqual(native.read_bytes(), web)
+        # 17 from setUp plus the two the events brought.
+        self.assertEqual(written, 19)
+
+    def test_the_crossings_csv_can_be_scoped_to_one_event(self):
+        morning, _evening = self.two_events()
+        dashboard = self.window.dashboard
+        dashboard.event_choice.setCurrentText("Morning")
+        with tempfile.TemporaryDirectory() as tmp:
+            native = pathlib.Path(tmp) / "morning.csv"
+            written = dashboard.write_crossings(native,
+                                               event=dashboard.chosen_event())
+            web = self.client.get(
+                f"/api/v1/crossings/?days=1&event={morning.pk}").content
+            body = native.read_bytes()
+        self.assertEqual(body, web)
+        self.assertEqual(written, 1)
+        lines = body.decode().splitlines()
+        self.assertEqual(lines[0].split(",")[0], "event")
+        self.assertTrue(lines[1].startswith("Morning,Door,"))
+
+    def test_the_crossings_export_follows_the_range_on_screen(self):
+        # Today is the range the dashboard opens on; exporting must not
+        # quietly reach back a month.
+        from datetime import timedelta
+
+        from counter.models import Crossing
+
+        old = timezone.now() - timedelta(days=4)
+        Crossing.objects.create(camera=self.camera, direction="in",
+                                track_id=700, occurred_at=old)
+        dashboard = self.window.dashboard
+        self.assertEqual(dashboard.range_choice.currentText(), "Today")
+        with tempfile.TemporaryDirectory() as tmp:
+            native = pathlib.Path(tmp) / "today.csv"
+            self.assertEqual(dashboard.write_crossings(native), 17)
+
+            dashboard.range_choice.setCurrentText("7 days")
+            dashboard.reload()
+            self.assertEqual(dashboard.write_crossings(native), 18)
+
+    def test_the_two_exports_are_different_files(self):
+        # The daily one says how many; this one says which. A column added
+        # to one of them only is the bug this guards.
+        from counter.exports import CROSSING_COLUMNS, DAILY_COLUMNS
+
+        self.assertNotEqual(CROSSING_COLUMNS, DAILY_COLUMNS)
+        with tempfile.TemporaryDirectory() as tmp:
+            daily = pathlib.Path(tmp) / "daily.csv"
+            detail = pathlib.Path(tmp) / "detail.csv"
+            self.window.dashboard.write_csv(daily)
+            self.window.dashboard.write_crossings(detail)
+            by_day = daily.read_text().splitlines()
+            by_crossing = detail.read_text().splitlines()
+        # One row for today against one row per crossing in it.
+        self.assertEqual(len(by_day), 2)
+        self.assertEqual(len(by_crossing), 18)
+        self.assertEqual(by_day[0].split(","), DAILY_COLUMNS)
+        self.assertEqual(by_crossing[0].split(","), CROSSING_COLUMNS)
+
+    def test_the_event_filter_offers_every_event_and_all_of_them(self):
+        from counter.exports import ALL_EVENTS
+
+        self.two_events()
+        choice = self.window.dashboard.event_choice
+        offered = [choice.itemText(i) for i in range(choice.count())]
+        self.assertEqual(offered, [ALL_EVENTS, "Evening", "Morning"])
+        self.assertIsNone(choice.currentData(), "all of them by default")
+
+    def test_the_filter_keeps_its_choice_when_the_list_is_rebuilt(self):
+        self.two_events()
+        dashboard = self.window.dashboard
+        dashboard.event_choice.setCurrentText("Morning")
+        dashboard.reload()
+        self.assertEqual(dashboard.event_choice.currentText(), "Morning")
+
+    def test_a_deleted_event_does_not_quietly_export_everything(self):
+        from PySide6 import QtWidgets
+
+        morning, _evening = self.two_events()
+        dashboard = self.window.dashboard
+        dashboard.event_choice.setCurrentText("Morning")
+        morning.delete()
+
+        with patch.object(QtWidgets.QFileDialog, "getSaveFileName") as dialog:
+            dashboard.export_crossings()
+        dialog.assert_not_called()
+        self.assertIn("gone", self.window.status.text())
+
+    def test_the_crossings_file_is_named_for_the_window_and_event(self):
+        morning, _evening = self.two_events()
+        dashboard = self.window.dashboard
+        today = timezone.localtime().date().isoformat()
+        self.assertEqual(dashboard.crossings_filename(),
+                         f"crossings_all-events_{today}_{today}.csv")
+        self.assertEqual(dashboard.crossings_filename(morning),
+                         f"crossings_Morning_{today}_{today}.csv")
+
+    def test_an_empty_window_writes_a_header_and_says_so(self):
+        from PySide6 import QtWidgets
+
+        from counter.models import Crossing
+
+        Crossing.objects.all().delete()
+        dashboard = self.window.dashboard
+        with tempfile.TemporaryDirectory() as tmp:
+            native = pathlib.Path(tmp) / "empty.csv"
+            with patch.object(QtWidgets.QFileDialog, "getSaveFileName",
+                              return_value=(str(native), "")):
+                dashboard.export_crossings()
+            lines = native.read_text().splitlines()
+        self.assertEqual(len(lines), 1, "the header, and nothing else")
+        self.assertIn("header", self.window.status.text())
+
+    def test_a_write_failure_is_reported_rather_than_raised(self):
+        from PySide6 import QtWidgets
+
+        with patch.object(QtWidgets.QFileDialog, "getSaveFileName",
+                          return_value=("/nowhere/at/all/x.csv", "")):
+            self.window.dashboard.export_crossings()
+        self.assertIn("Could not write it", self.window.status.text())
+
 
 @skipUnless(qt_is_usable(), "Qt could not start")
 class NativeSettingsTests(TestCase):

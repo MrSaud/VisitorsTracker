@@ -180,6 +180,17 @@ class DashboardPanel(QtWidgets.QWidget):
         figures.addStretch(1)
         box.addLayout(figures)
 
+        detail = QtWidgets.QHBoxLayout()
+        detail.addWidget(caption("Per-crossing detail, event"))
+        self.event_choice = QtWidgets.QComboBox()
+        detail.addWidget(self.event_choice)
+        detail.addStretch(1)
+        self.crossings_button = QtWidgets.QPushButton("Export crossings")
+        self.crossings_button.clicked.connect(self.export_crossings)
+        detail.addWidget(self.crossings_button)
+        box.addLayout(detail)
+        self.load_events()
+
         self.table = QtWidgets.QTableWidget(0, len(DASHBOARD_COLUMNS))
         self.table.setHorizontalHeaderLabels([h for _k, h in DASHBOARD_COLUMNS])
         self.table.verticalHeader().setVisible(False)
@@ -191,6 +202,7 @@ class DashboardPanel(QtWidgets.QWidget):
         from .attendance import estimate
         from .reports import daily_counts
 
+        self.load_events()
         label = self.range_choice.currentText()
         self.days = dict(RANGES).get(label, 30)
         self.rows = daily_counts(days=self.days)
@@ -255,6 +267,79 @@ class DashboardPanel(QtWidgets.QWidget):
             self.say(f"Could not write it: {error}", bad=True)
             return
         self.say(f"Wrote {written} day(s) to {chosen}")
+
+    def load_events(self):
+        """Keep the event filter in step with the events that exist.
+
+        Events are added in the next tab along, so the list cannot be
+        built once at startup and left.
+        """
+        from .exports import ALL_EVENTS
+        from .models import Event
+
+        wanted = self.event_choice.currentData()
+        self.event_choice.blockSignals(True)
+        self.event_choice.clear()
+        self.event_choice.addItem(ALL_EVENTS, None)
+        for event in Event.objects.order_by("-starts_at"):
+            self.event_choice.addItem(event.name, event.pk)
+        index = self.event_choice.findData(wanted)
+        self.event_choice.setCurrentIndex(index if index >= 0 else 0)
+        self.event_choice.blockSignals(False)
+
+    def chosen_event(self):
+        """The event the filter names, or None for all of them."""
+        from .models import Event
+
+        pk = self.event_choice.currentData()
+        if pk is None:
+            return None
+        return Event.objects.filter(pk=pk).first()
+
+    def crossings_filename(self, event=None):
+        from .exports import crossings_filename
+        from .reports import resolve_range
+
+        start, end = resolve_range(days=self.days)
+        return crossings_filename(event, start, end)
+
+    def write_crossings(self, path, event=None):
+        """Exactly the file /api/v1/crossings/ serves for the same window."""
+        from .exports import crossing_queryset, write_crossings_csv
+
+        rows, _start, _end = crossing_queryset(days=self.days, event=event)
+        with open(path, "w", newline="", encoding="utf-8") as handle:
+            return write_crossings_csv(handle, rows)
+
+    def export_crossings(self):
+        """One row per crossing, with what the machine measured about it.
+
+        The daily export says how many; this says which, and is what a
+        hand count gets compared against when the totals disagree.
+        """
+        pk = self.event_choice.currentData()
+        event = self.chosen_event()
+        if pk is not None and event is None:
+            self.load_events()
+            self.say("That event is gone; pick another.", bad=True)
+            return
+
+        chosen, _filter = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Save the crossings", self.crossings_filename(event),
+            "CSV (*.csv);;All files (*)")
+        if not chosen:
+            self.say("Export cancelled.")
+            return
+        try:
+            written = self.write_crossings(chosen, event=event)
+        except OSError as error:
+            self.say(f"Could not write it: {error}", bad=True)
+            return
+        if not written:
+            self.say(f"No crossings in that window. Wrote the header "
+                     f"only to {chosen}")
+            return
+        self.say(f"Wrote {written} crossing(s) to {chosen}")
 
 
 FIELDS = [

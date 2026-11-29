@@ -12,8 +12,10 @@ import csv
 import re
 
 from django.http import HttpResponse
+from django.utils import timezone
 
-from .reports import daily_counts, resolve_range
+from .models import Crossing
+from .reports import _bounds, daily_counts, resolve_range
 
 # One definition, used by the admin export and by the API. They used to
 # build this separately and a test caught them drifting apart the moment a
@@ -55,6 +57,73 @@ def safe_filename(*parts) -> str:
     # nobody meant to ask for.
     cleaned = re.sub(r"\.{2,}", ".", cleaned).strip("-_.")
     return (cleaned or "export")[:120]
+
+
+# The per-crossing export: one row per crossing rather than per day. Kept
+# here beside the daily one for the same reason -- the native window and the
+# API both write this file, and a column added to one of them only is a bug
+# the next person meets as "the two exports disagree".
+CROSSING_COLUMNS = ["event", "camera", "occurred_at", "direction", "track_id",
+                    "confidence", "line_offset", "speed",
+                    "box_width", "box_height"]
+
+
+def _blank(value):
+    """Missing measurements read as empty cells, not as the word None."""
+    return "" if value is None else value
+
+
+def crossing_row(row):
+    """One CSV line for a crossing, in the order CROSSING_COLUMNS declares."""
+    return [
+        row.event.name if row.event else ALL_EVENTS,
+        row.camera.name,
+        timezone.localtime(row.occurred_at).isoformat(),
+        row.direction,
+        row.track_id,
+        _blank(row.confidence),
+        _blank(row.line_offset),
+        _blank(row.speed),
+        _blank(row.box_width),
+        _blank(row.box_height),
+    ]
+
+
+def crossing_queryset(start=None, end=None, days=None, camera=None, event=None):
+    """The crossings in a window, ordered the way both exports write them.
+
+    Returns ``(rows, window_start, window_end)`` so the caller can name the
+    file after the window it actually got, which is not always the one it
+    asked for: resolve_range caps very long ranges.
+    """
+    window_start, window_end = resolve_range(start, end, days)
+    begin, finish = _bounds(window_start, window_end)
+
+    rows = Crossing.objects.filter(occurred_at__gte=begin, occurred_at__lt=finish)
+    if camera is not None:
+        rows = rows.filter(camera=camera)
+    if event is not None:
+        rows = rows.filter(event=event)
+    rows = rows.select_related("camera", "event").order_by("occurred_at", "id")
+    return rows, window_start, window_end
+
+
+def crossings_filename(event, window_start, window_end):
+    """The name both exports give the file, so two copies match on disk."""
+    label = safe_filename(event.name if event else "all-events",
+                          f"{window_start.isoformat()}_{window_end.isoformat()}")
+    return f"crossings_{label}.csv"
+
+
+def write_crossings_csv(handle, rows):
+    """Write the per-crossing file to anything csv.writer accepts."""
+    writer = csv.writer(handle)
+    writer.writerow(CROSSING_COLUMNS)
+    written = 0
+    for row in rows.iterator():
+        writer.writerow(crossing_row(row))
+        written += 1
+    return written
 
 
 def event_rows(event, start=None, end=None):
