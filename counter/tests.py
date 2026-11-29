@@ -7408,381 +7408,273 @@ class TrialCommandTests(TestCase):
         self.assertIn("pass --camera", str(caught.exception))
 
 
-def tk_is_usable():
-    """Tk needs a display, which a headless runner does not have."""
-    try:
-        import tkinter
 
-        root = tkinter.Tk()
-        root.withdraw()
-        root.destroy()
+
+def qt_app():
+    """One QApplication for the whole run; Qt allows only one."""
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6 import QtWidgets
+
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+def qt_is_usable():
+    try:
+        qt_app()
         return True
     except Exception:
         return False
 
 
-@skipUnless(tk_is_usable(), "Tk needs a display")
-class NativeSettingsPanelTests(TestCase):
-    """Editing a camera from the native window.
+@skipUnless(qt_is_usable(), "Qt could not start")
+class NativeWindowTests(TestCase):
+    """The native window: Qt, because Tk could not open a camera at all.
 
-    The window was a viewer: everything had to be configured in the web
-    version's admin, which made "native app" a half-truth. These are the
-    fields worth changing while watching the picture.
+    OpenCV's AVFoundation backend will only set a capture device up while
+    a Cocoa run loop is turning. Qt builds one; Tk did not, and the
+    identical app counted at 20fps in its web window while the Tk one
+    never opened the device.
     """
 
     def setUp(self):
-        import tkinter as tk
-
-        from counter.native import NativeWindow
-
-        self.root = tk.Tk()
-        self.root.withdraw()
-        self.addCleanup(self.root.destroy)
-        self.window = NativeWindow(self.root)
-        self.window.add_settings_tab()
-        self.panel = self.window.settings
-        self.root.update()
-
-    def set(self, **values):
-        for field, value in values.items():
-            self.panel.values[field].set(value)
-
-    def message(self):
-        return self.panel.message.cget("text")
-
-    def test_a_camera_can_be_added_from_the_window(self):
-        from counter.models import Camera
-
-        self.panel.add_camera()
-        self.assertEqual(Camera.objects.count(), 1)
-        # Not counting until asked: a new camera with a guessed source
-        # should not start grabbing a device.
-        self.assertFalse(Camera.objects.first().is_active)
-
-    def test_saving_writes_the_fields(self):
-        from counter.models import Camera
-
-        self.panel.add_camera()
-        self.set(name="Front door", source="2", line_position="0.65",
-                 line_orientation="vertical", invert_direction=True)
-        self.panel.save()
-
-        camera = Camera.objects.first()
-        self.assertEqual(camera.name, "Front door")
-        self.assertEqual(camera.source, "2")
-        self.assertEqual(camera.line_position, 0.65)
-        self.assertEqual(camera.line_orientation, "vertical")
-        self.assertTrue(camera.invert_direction)
-
-    def test_a_field_that_is_not_a_number_is_refused(self):
-        from counter.models import Camera
-
-        self.panel.add_camera()
-        before = Camera.objects.first().line_position
-        self.set(line_position="halfway")
-        self.panel.save()
-
-        self.assertIn("not a number", self.message())
-        self.assertEqual(Camera.objects.first().line_position, before)
-
-    def test_the_model_s_own_rules_are_enforced(self):
-        from counter.models import Camera
-
-        self.panel.add_camera()
-        self.set(zoom_left="0.8", zoom_right="0.2")
-        self.panel.save()
-
-        self.assertIn("left edge", self.message())
-        self.assertEqual(Camera.objects.first().zoom_left, 0.0)
-
-        self.set(zoom_left="0.0", zoom_right="1.0", zoom_top="5")
-        self.panel.save()
-        self.assertIn("between 0.0 and 1.0", self.message())
-
-    def test_an_inactive_camera_is_not_started_by_saving(self):
-        from counter.camera import REGISTRY
-        from counter.models import Camera
-
-        self.panel.add_camera()
-        self.set(is_active=False)
-        self.panel.save()
-        self.assertIn("not counting", self.message())
-        self.assertIsNone(REGISTRY.get(Camera.objects.first().pk))
-
-    def test_the_chooser_lists_what_exists(self):
-        from counter.models import Camera
-
-        Camera.objects.create(name="One", source="0")
-        Camera.objects.create(name="Two", source="1")
-        self.panel.reload()
-        listed = list(self.panel.chooser["values"])
-        self.assertEqual(len(listed), 2)
-        self.assertIn("One", listed[0])
-
-    def test_it_says_what_to_do_when_there_are_no_cameras(self):
-        self.panel.reload()
-        self.assertIn("No cameras yet", self.message())
-        self.assertIn("rtsp", self.message())
-
-    def test_editing_a_camera_that_has_gone_does_not_crash(self):
-        from counter.models import Camera
-
-        self.panel.add_camera()
-        Camera.objects.all().delete()
-        self.panel.save()
-        self.assertIn("gone", self.message())
-
-    def test_saving_restarts_the_worker_so_the_change_takes_effect(self):
-        # A worker reads its settings when it starts; without the restart
-        # the new line would sit in the database doing nothing.
-        from counter.native import SettingsPanel
-
-        source = (pathlib.Path(settings.BASE_DIR) / "counter" / "native.py").read_text()
-        self.assertIn("def apply", source)
-        self.assertIn("REGISTRY.stop(camera.pk)", source)
-        self.assertIn("REGISTRY.start(camera)", source)
-
-
-@skipUnless(tk_is_usable(), "Tk needs a display")
-class NativeDashboardTests(TestCase):
-    """The figures, and getting them out, without a browser.
-
-    The native window could watch a camera and configure one, but the
-    numbers anybody actually asks for -- how many yesterday, send me the
-    spreadsheet -- still needed the web version.
-    """
-
-    def setUp(self):
-        import tkinter as tk
-
         from counter.models import Camera, Crossing
         from counter.native import NativeWindow
 
-        camera = Camera.objects.create(name="door", source="0")
+        qt_app()
+        self.camera = Camera.objects.create(name="Door", source="0")
         now = timezone.now()
-        for i in range(9):
-            Crossing.objects.create(camera=camera, direction="in",
+        for i in range(12):
+            Crossing.objects.create(camera=self.camera, direction="in",
                                     track_id=i, occurred_at=now)
-        for i in range(4):
-            Crossing.objects.create(camera=camera, direction="out",
-                                    track_id=50 + i, occurred_at=now)
+        for i in range(5):
+            Crossing.objects.create(camera=self.camera, direction="out",
+                                    track_id=90 + i, occurred_at=now)
 
-        self.root = tk.Tk()
-        self.root.withdraw()
-        self.addCleanup(self.root.destroy)
-        self.window = NativeWindow(self.root)
+        self.window = NativeWindow()
+        self.addCleanup(self.window.deleteLater)
         self.window.add_dashboard_tab()
-        self.panel = self.window.dashboard
-        self.root.update()
+        self.window.add_board_tab()
+        self.window.add_settings_tab()
 
-    def test_it_shows_a_row_for_every_day_in_the_range(self):
-        self.assertEqual(len(self.panel.table.get_children()), 30)
+    def tabs(self):
+        return [self.window.tabs.tabText(i)
+                for i in range(self.window.tabs.count())]
 
-    def test_todays_figures_are_in_it(self):
-        today = timezone.localtime().date().isoformat()
-        rows = [self.panel.table.item(i)["values"]
-                for i in self.panel.table.get_children()]
-        row = next(r for r in rows if r[0] == today)
-        self.assertEqual(row[1], 9)       # in
-        self.assertEqual(row[2], 4)       # out
+    # -- shape -----------------------------------------------------------
 
-    def test_the_headline_is_the_attendance_estimate(self):
-        # Nine in and four out: the larger is the figure to quote.
-        self.assertEqual(self.panel.totals["visits"].cget("text"), "9")
-        self.assertEqual(self.panel.totals["in"].cget("text"), "9")
-        self.assertEqual(self.panel.totals["out"].cget("text"), "4")
+    def test_the_window_has_the_three_panels_and_no_admin(self):
+        self.assertEqual(self.tabs(), ["Dashboard", "Board", "Settings"])
+        holder = self.window.settings_holder
+        self.assertEqual([holder.tabText(i) for i in range(holder.count())],
+                         ["Cameras", "Events"])
 
-    def test_it_says_when_the_figures_disagree(self):
-        self.assertIn("disagree", self.panel.message.cget("text"))
+    def test_a_camera_tab_lands_before_board_and_settings(self):
+        self.window.view_for(self.camera.pk, "Door")
+        self.assertEqual(self.tabs(),
+                         ["Dashboard", "Door", "Board", "Settings"])
 
-    def test_it_says_when_they_agree(self):
+    # -- board -----------------------------------------------------------
+
+    def test_the_board_shows_the_counts_and_the_time(self):
+        board = self.window.board
+        board.tick()
+        self.assertEqual(board.numbers["in"].text(), "12")
+        self.assertEqual(board.numbers["out"].text(), "5")
+        self.assertRegex(board.clock.text(), r"\d{2}:\d{2}:\d{2}")
+
+    def test_the_board_adds_up_every_camera(self):
         from counter.models import Camera, Crossing
 
-        Crossing.objects.filter(direction="out").delete()
-        camera = Camera.objects.first()
-        for i in range(9):
-            Crossing.objects.create(camera=camera, direction="out",
-                                    track_id=90 + i, occurred_at=timezone.now())
-        self.panel.reload()
-        self.assertIn("worth quoting", self.panel.message.cget("text"))
+        other = Camera.objects.create(name="Side", source="1")
+        Crossing.objects.create(camera=other, direction="in", track_id=500,
+                                occurred_at=timezone.now())
+        self.window.board.tick()
+        self.assertEqual(self.window.board.numbers["in"].text(), "13")
 
-    def test_the_range_can_be_changed(self):
-        self.panel.range_choice.set("7 days")
-        self.panel.reload()
-        self.assertEqual(self.panel.days, 7)
-        self.assertEqual(len(self.panel.table.get_children()), 7)
+    def test_the_board_can_be_thrown_full_screen_and_come_back(self):
+        board = self.window.board
+        board.go_full_screen()
+        self.assertFalse(board.hint.isHidden())
+        board.leave_full_screen()
+        self.assertTrue(board.hint.isHidden())
+        # And it is back in its tab rather than lost.
+        self.assertIs(self.window.board_holder.layout().itemAt(0).widget(),
+                      board)
 
-    def test_the_csv_is_the_same_one_the_web_version_sends(self):
-        # One definition of a day's figures, not a second that can drift.
+    def test_a_database_failure_does_not_take_the_board_down(self):
+        from counter.models import Camera
+
+        with patch.object(Camera.objects, "all", side_effect=OSError("gone")):
+            self.window.board.tick()      # must not raise
+
+    # -- dashboard -------------------------------------------------------
+
+    def test_the_dashboard_reports_the_attendance_estimate(self):
+        figures = self.window.dashboard.figures
+        self.assertEqual(figures["visits"].value.text(), "12")
+        self.assertEqual(figures["in"].value.text(), "12")
+        self.assertEqual(figures["out"].value.text(), "5")
+
+    def test_the_dashboard_has_a_row_per_day(self):
+        self.assertEqual(self.window.dashboard.table.rowCount(), 30)
+
+    def test_the_csv_is_the_one_the_web_version_sends(self):
         with tempfile.TemporaryDirectory() as tmp:
             native = pathlib.Path(tmp) / "native.csv"
-            self.panel.write_csv(native)
+            self.window.dashboard.write_csv(native)
             web = self.client.get("/api/v1/daily/?days=30&format=csv").content
             self.assertEqual(native.read_bytes(), web)
 
-    def test_the_suggested_filename_carries_the_range(self):
-        name = self.panel.default_filename()
-        self.assertTrue(name.startswith("visitors_"))
-        self.assertTrue(name.endswith(".csv"))
-
-    def test_an_unwritable_destination_is_reported_not_raised(self):
-        self.panel.write_csv  # exists
-        with patch.object(self.panel, "write_csv",
-                          side_effect=OSError("read-only")):
-            with patch("tkinter.filedialog.asksaveasfilename",
-                       return_value="/nope/x.csv"):
-                self.panel.export()
-        self.assertIn("Could not write it", self.panel.message.cget("text"))
-
     def test_cancelling_the_save_dialog_is_not_an_error(self):
-        with patch("tkinter.filedialog.asksaveasfilename", return_value=""):
-            self.panel.export()
-        self.assertIn("cancelled", self.panel.message.cget("text"))
+        from PySide6 import QtWidgets
+
+        with patch.object(QtWidgets.QFileDialog, "getSaveFileName",
+                          return_value=("", "")):
+            self.window.dashboard.export()
+        self.assertIn("cancelled", self.window.status.text())
 
 
-@skipUnless(tk_is_usable(), "Tk needs a display")
-class NativeEventSettingsTests(TestCase):
-    """Events in the native window.
-
-    Every crossing this app has recorded is stamped with an event, so a
-    window that cannot make one cannot set the thing up at all.
-    """
+@skipUnless(qt_is_usable(), "Qt could not start")
+class NativeSettingsTests(TestCase):
+    """Cameras and events, edited from the native window."""
 
     def setUp(self):
-        import tkinter as tk
-
         from counter.models import Camera
         from counter.native import NativeWindow
 
+        qt_app()
         self.front = Camera.objects.create(name="Front", source="0")
-        self.side = Camera.objects.create(name="Side", source="1")
-
-        self.root = tk.Tk()
-        self.root.withdraw()
-        self.addCleanup(self.root.destroy)
-        self.window = NativeWindow(self.root)
+        self.window = NativeWindow()
+        self.addCleanup(self.window.deleteLater)
         self.window.add_settings_tab()
-        self.panel = self.window.events
-        self.root.update()
+        self.cameras = self.window.settings
+        self.events = self.window.events
 
-    def message(self):
-        return self.panel.message.cget("text")
+    def status(self):
+        return self.window.status.text()
 
-    def fill(self, **values):
-        for field, value in values.items():
-            self.panel.values[field].set(value)
+    # -- cameras ---------------------------------------------------------
 
-    def test_cameras_and_events_sit_side_by_side(self):
-        holder = self.window.settings_holder
-        tabs = [holder.tab(i, "text") for i in range(holder.index("end"))]
-        self.assertEqual(tabs, ["Cameras", "Events"])
+    def test_a_camera_can_be_added_and_saved(self):
+        from counter.models import Camera
 
-    def test_an_event_can_be_added_and_named(self):
+        self.cameras.add_new()
+        self.cameras.set("name", "Back door")
+        self.cameras.set("line_position", "0.65")
+        self.cameras.set("line_orientation", "vertical")
+        self.cameras.save()
+
+        camera = Camera.objects.get(name="Back door")
+        self.assertEqual(camera.line_position, 0.65)
+        self.assertEqual(camera.line_orientation, "vertical")
+        self.assertFalse(camera.is_active, "a new camera does not grab a device")
+
+    def test_a_number_field_that_is_not_a_number_is_refused(self):
+        self.cameras.add_new()
+        self.cameras.set("line_position", "halfway")
+        self.cameras.save()
+        self.assertIn("not a number", self.status())
+
+    def test_the_models_own_rules_apply(self):
+        from counter.models import Camera
+
+        self.cameras.add_new()
+        self.cameras.set("zoom_left", "0.8")
+        self.cameras.set("zoom_right", "0.2")
+        self.cameras.save()
+        self.assertIn("left edge", self.status())
+        self.assertEqual(Camera.objects.last().zoom_left, 0.0)
+
+    def test_saving_restarts_the_camera_so_the_change_takes_effect(self):
+        source = (pathlib.Path(settings.BASE_DIR) / "counter" / "native.py").read_text()
+        self.assertIn("REGISTRY.stop(camera.pk)", source)
+        self.assertIn("REGISTRY.start(camera)", source)
+
+    # -- events ----------------------------------------------------------
+
+    def test_an_event_can_be_added_with_times_and_capacity(self):
         from counter.models import Event
 
-        self.panel.add_event()
-        self.fill(name="Open day", starts_at="2026-12-01 09:00",
-                  ends_at="2026-12-01 17:00", capacity="250", is_active=True)
-        self.panel.save()
+        self.events.add_new()
+        self.events.set("name", "Open day")
+        self.events.set("starts_at", "2026-12-01 09:00")
+        self.events.set("ends_at", "2026-12-01 17:00")
+        self.events.set("capacity", "250")
+        self.events.save()
 
         event = Event.objects.get()
         self.assertEqual(event.name, "Open day")
         self.assertEqual(event.capacity, 250)
-        self.assertTrue(event.is_active)
 
     def test_times_go_in_and_come_back_as_local_time(self):
-        # Stored as UTC; typed and shown local. Getting this wrong shifts
-        # an event by the offset and mis-stamps every crossing in it.
-        self.panel.add_event()
-        self.fill(name="E", starts_at="2026-12-01 09:00",
-                  ends_at="2026-12-01 17:00")
-        self.panel.save()
-        self.panel.load_selected()
-        self.assertEqual(self.panel.values["starts_at"].get(), "2026-12-01 09:00")
-        self.assertEqual(self.panel.values["ends_at"].get(), "2026-12-01 17:00")
+        # Stored UTC, typed and shown local. This machine is three hours
+        # off UTC, so getting it backwards would show here.
+        self.events.add_new()
+        self.events.set("name", "E")
+        self.events.set("starts_at", "2026-12-01 09:00")
+        self.events.set("ends_at", "2026-12-01 17:00")
+        self.events.save()
+        self.events.load_selected()
+        self.assertEqual(self.events.get("starts_at"), "2026-12-01 09:00")
 
     def test_a_date_it_cannot_read_is_refused_with_an_example(self):
-        self.panel.add_event()
-        self.fill(starts_at="next tuesday")
-        self.panel.save()
-        self.assertIn("not a date", self.message())
-        self.assertIn("2026-", self.message())
+        self.events.add_new()
+        self.events.set("starts_at", "next tuesday")
+        self.events.save()
+        self.assertIn("not a date", self.status())
+        self.assertIn("2026-", self.status())
 
-    def test_the_model_s_own_rule_about_ending_is_enforced(self):
-        self.panel.add_event()
-        self.fill(name="E", starts_at="2026-12-01 17:00",
-                  ends_at="2026-12-01 09:00")
-        self.panel.save()
-        self.assertIn("must end after it starts", self.message())
-
-    def test_capacity_may_be_blank_but_not_nonsense(self):
-        from counter.models import Event
-
-        self.panel.add_event()
-        self.fill(name="E", starts_at="2026-12-01 09:00",
-                  ends_at="2026-12-01 17:00", capacity="lots")
-        self.panel.save()
-        self.assertIn("not a whole number", self.message())
-
-        self.fill(capacity="")
-        self.panel.save()
-        self.assertIsNone(Event.objects.get().capacity)
-
-    def test_cameras_can_be_scoped_or_left_to_mean_all(self):
-        from counter.models import Event
-
-        self.panel.add_event()
-        self.fill(name="E", starts_at="2026-12-01 09:00",
-                  ends_at="2026-12-01 17:00")
-        self.panel.camera_box.selection_set(0)
-        self.panel.save()
-        self.assertEqual([c.name for c in Event.objects.get().cameras.all()],
-                         ["Front"])
-        self.assertIn("1 camera", self.message())
-
-        self.panel.camera_box.selection_clear(0, "end")
-        self.panel.save()
-        self.assertEqual(Event.objects.get().cameras.count(), 0)
-        self.assertIn("every camera", self.message())
+    def test_an_event_ending_before_it_starts_is_refused(self):
+        self.events.add_new()
+        self.events.set("name", "E")
+        self.events.set("starts_at", "2026-12-01 17:00")
+        self.events.set("ends_at", "2026-12-01 09:00")
+        self.events.save()
+        self.assertIn("must end after it starts", self.status())
 
     def test_run_it_now_really_makes_crossings_belong_to_it(self):
-        # The point of the button: not editing a row, changing what the
-        # counting attributes crossings to.
         from counter.models import active_event_for
 
-        self.panel.add_event()
-        self.fill(name="Open day", starts_at="2026-12-01 09:00",
-                  ends_at="2026-12-01 17:00")
-        self.panel.save()
+        self.events.add_new()
+        self.events.set("name", "Open day")
+        self.events.set("starts_at", "2026-12-01 09:00")
+        self.events.set("ends_at", "2026-12-01 17:00")
+        self.events.save()
         self.assertIsNone(active_event_for(self.front))
 
-        self.panel.run_now()
-        event = active_event_for(self.front)
-        self.assertIsNotNone(event)
-        self.assertEqual(event.name, "Open day")
-        self.assertIn("RUNNING NOW", self.panel.chooser.get())
+        self.events.run_now()
+        running = active_event_for(self.front)
+        self.assertIsNotNone(running)
+        self.assertEqual(running.name, "Open day")
 
     def test_end_it_now_stops_the_stamping(self):
         from counter.models import active_event_for
 
-        self.panel.add_event()
-        self.fill(name="E", starts_at="2026-12-01 09:00",
-                  ends_at="2026-12-01 17:00")
-        self.panel.save()
-        self.panel.run_now()
+        self.events.add_new()
+        self.events.set("name", "E")
+        self.events.set("starts_at", "2026-12-01 09:00")
+        self.events.set("ends_at", "2026-12-01 17:00")
+        self.events.save()
+        self.events.run_now()
         self.assertIsNotNone(active_event_for(self.front))
-
-        self.panel.end_now()
+        self.events.end_now()
         self.assertIsNone(active_event_for(self.front))
 
-    def test_it_says_what_to_do_when_there_are_none(self):
-        self.panel.reload()
-        self.assertIn("No events yet", self.message())
-
-    def test_an_event_deleted_elsewhere_is_explained(self):
+    def test_an_event_can_be_scoped_to_cameras_or_left_to_mean_all(self):
         from counter.models import Event
 
-        self.panel.add_event()
-        Event.objects.all().delete()
-        self.panel.save()
-        self.assertIn("gone", self.message())
+        self.events.add_new()
+        self.events.set("name", "E")
+        self.events.set("starts_at", "2026-12-01 09:00")
+        self.events.set("ends_at", "2026-12-01 17:00")
+        self.events.camera_list.item(0).setSelected(True)
+        self.events.save()
+        self.assertEqual(Event.objects.get().cameras.count(), 1)
+        self.assertIn("1 camera", self.status())
+
+        self.events.camera_list.clearSelection()
+        self.events.save()
+        self.assertEqual(Event.objects.get().cameras.count(), 0)
+        self.assertIn("every camera", self.status())

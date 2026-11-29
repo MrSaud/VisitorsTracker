@@ -262,8 +262,24 @@ VisitorsTracker native
 ```
 
 It runs the same workers and takes each annotated frame **straight from
-the worker** -- no JPEG encode, no HTTP, no decode. It has three kinds of
-tab: a Dashboard, one per camera, and Settings.
+the worker** -- no JPEG encode, no HTTP, no decode. It has four kinds of
+tab: a Dashboard, one per camera, a Board, and Settings.
+
+It is Qt, and not for appearance. OpenCV's AVFoundation backend will only
+set a capture device up while a Cocoa run loop is turning on the main
+thread, and says so outright otherwise: "can not spin main run loop from
+other thread". Qt builds such a loop; Tk did not, and with Tk a local
+camera never opened at all while the identical app counted at 20fps in its
+web window. PySide6 is held at **6.9.3** because its wheels are
+macosx_12_0, where 6.10 wants 13 and 6.12 wants 14; Essentials rather than
+the full package, which halves the install. The cost is +19MB on the Apple
+Silicon image and the arm64 floor rising from macOS 11 to 12, which is
+where Intel already was.
+
+The **Board** is a wall display: the IN and OUT counts across every camera
+in numbers readable across a room, and the date and time. "Full screen"
+throws it on the screen, Escape brings it back. It is deliberately not the
+dashboard -- no history, no table, nothing needing close reading.
 
 The Dashboard shows the day-by-day figures -- in, out, visits, at_least,
 agreement and peak occupancy -- over 7, 30, 90 or 365 days, with the
@@ -297,22 +313,15 @@ is in both frozen Pythons and Pillow is already a dependency, so the native
 window adds nothing to the download. Qt would have roughly tripled a 120MB
 disk image to show a picture and some numbers.
 
-**It cannot open a local camera on macOS.** Every attempt fails with "not
-authorized to capture video" and OpenCV's "can not spin main run loop from
-other thread". AVFoundation will only set a capture device up while a Cocoa
-run loop is turning on the main thread; pywebview runs one, Tk here does
-not. Established by A/B on the identical bundle: web mode counts at
-18.3fps, native mode cannot open the device at all, so it is not the
-permission, the build or the camera.
+**It opens a local camera**, which the Tk version could not. Verified on
+the frozen app: "permission check succeeded", the supervisor started the
+camera, no run-loop complaints, a live lease held and the detector running
+-- with no web server anywhere.
 
-Sources that need no permission work completely. Pointed at a video file
-it counted 20 crossings from 14 tracks -- identical to the web version on
-the same clip -- with no server and no errors, and a camera configured
-from scratch through the Settings tab started and counted at 22fps. RTSP
-is the same no-permission category, though that is reasoning rather than a
-measurement.
-
-So: usable today for network cameras, not for a USB one on a Mac.
+One thing to expect: macOS re-asks for camera permission after each
+rebuild, because the signature changes. The first run of a new build fails
+while the prompt waits; the second works. That confounded this
+investigation twice.
 
 ### Standalone apps
 

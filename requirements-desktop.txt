@@ -4,3 +4,14 @@
 # when it actually opens a window, so a headless deployment installs
 # requirements.txt alone and never pulls in pyobjc.
 pywebview==6.2.1
+
+# The native window. Qt rather than Tk because AVFoundation will only set a
+# capture device up while a Cocoa run loop is turning, which Qt provides and
+# Tk does not: with Tk the camera never opens on macOS at all. Measured, with
+# a spike that opened a camera from both the main thread and a worker thread.
+#
+# Essentials rather than the full PySide6: it leaves out WebEngine, 3D and
+# the rest, halving the install. Held at 6.9.3 because its wheels are
+# macosx_12_0, while 6.10 onwards wants 13 and 6.12 wants 14 -- that would
+# undo the work done to bring this app's floor down.
+PySide6-Essentials==6.9.3
