@@ -80,9 +80,11 @@ def wants_a_reader(argv):
     return not any(a in ("--noinput", "--no-input") for a in argv)
 
 
-# Which window to open. "native" is Tk with no web server in it; the
-# default is the web version in a webview. Chosen by argument or by
-# environment so the same binary can do either without a second build.
+# Which window to open. "native" is the Qt window, with no web server in
+# it at all; the default is the web version in a webview. Chosen by
+# argument or by environment so one binary does either without a second
+# build -- which is why the disk image ships a .command launcher rather
+# than a second application.
 NATIVE_ARGS = {"native", "--native"}
 
 

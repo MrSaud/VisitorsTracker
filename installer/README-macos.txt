@@ -10,6 +10,11 @@ Installing
    Do this first. Opening it from inside the disk image makes the next
    step harder than it needs to be.
 
+   Drag "VisitorsTracker (native).command" somewhere too -- the Desktop
+   or Applications, wherever you will look for it. It opens the other of
+   the two windows, described below. Anything left on the disk image
+   goes away when the image is ejected.
+
 2. Double-click it. You will get
 
        "Apple could not verify VisitorsTracker is free of malware"
@@ -53,8 +58,35 @@ Starting it
 The first launch takes about half a minute: it prepares its database and
 loads the detector before the window appears. Later launches are quicker.
 
-First run
----------
+Which window you get
+--------------------
+There are two, and the app is one program that draws either:
+
+  Double-click the app              the web window
+  Double-click the .command file    the native window
+
+The NATIVE window is the one to use for counting at a door. Live cameras,
+the dashboard with both CSV exports, the board for a wall display, and
+settings for cameras and events. No web server, no browser, nothing to
+sign in to -- it opens straight into the cameras.
+
+The WEB window is the older one and holds what the native one leaves out:
+more than one user account with separate permissions, the alert settings,
+and the crossings browsable one by one in the admin. If you do not need
+those, you do not need it.
+
+The first time you double-click the .command file, macOS may block it the
+same way it blocked the app -- the same Open Anyway in System Settings
+clears it, once. If you would rather not, this line in Terminal does the
+same thing with nothing to approve:
+
+    open -n /Applications/VisitorsTracker.app --args native
+
+Both windows read and write the same database, so a camera added in one
+is there in the other, and the counting history is one history.
+
+First run (web window)
+----------------------
 An administrator account is created for you, and the dashboard shows the
 username and password at the top, with a Copy password button next to it --
 the password is generated and long, so copy it rather than retyping it. Use
@@ -93,10 +125,12 @@ raw web-server chatter, useful mostly for a developer.
 
 Seeing it from another device
 -----------------------------
-The window is the dashboard, and the dashboard is a web page served on this
-Mac at 127.0.0.1:8000. It is deliberately not reachable from the network. To
-put it on a screen elsewhere, run the server version instead -- see the
-project's README.
+The web window is a page served on this Mac at 127.0.0.1:8000, and it is
+deliberately not reachable from the network. The native window is not
+served at all. So neither can be opened from another device: to put the
+figures on a screen elsewhere, either run the server version -- see the
+project's README -- or use the native window's board, which is built for
+a second screen attached to this Mac.
 
 Which Macs this runs on
 -----------------------

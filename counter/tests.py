@@ -6127,6 +6127,18 @@ class MacPackagingScriptTests(TestCase):
         self.assertIn("--identifier com.visitorstracker.desktop",
                       self.script.read_text())
 
+    def test_it_ships_the_launcher_for_the_native_window(self):
+        # Double-clicking the app gives the web window. Until this was in
+        # the image, the native one could only be opened by a line typed
+        # into Terminal on the Mac it was installed on.
+        text = self.script.read_text()
+        self.assertIn("native-launcher.command", text)
+        self.assertIn('"$STAGE/VisitorsTracker (native).command"', text)
+        self.assertIn('chmod +x "$STAGE/VisitorsTracker (native).command"',
+                      text)
+        self.assertTrue(
+            (self.root / "installer" / "native-launcher.command").exists())
+
     def test_it_ships_the_readme_it_names(self):
         readme = self.root / "installer" / "README-macos.txt"
         self.assertIn(str(readme.name), self.script.read_text())
@@ -6150,6 +6162,52 @@ class MacPackagingScriptTests(TestCase):
         self.assertIn("Apple Silicon", text)
         self.assertIn("arm64.dmg", text)
         self.assertIn("x86_64.dmg", text)
+
+
+class NativeLauncherTests(TestCase):
+    """The file that opens the native window on somebody else's Mac.
+
+    One binary draws either window, chosen by an argument, so the launcher
+    is the whole difference between them. It has to survive being copied
+    off a disk image by somebody who will not read a shell script.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.root = pathlib.Path(settings.BASE_DIR)
+        cls.path = cls.root / "installer" / "native-launcher.command"
+        cls.text = cls.path.read_text()
+
+    def test_it_is_executable_and_a_shell_script(self):
+        # A .command without the bit set opens in a text editor.
+        self.assertTrue(os.access(self.path, os.X_OK))
+        self.assertTrue(self.text.startswith("#!/bin/bash"))
+
+    def test_it_asks_for_the_native_window(self):
+        self.assertIn("--args native", self.text)
+        from app_main import wants_native
+
+        self.assertTrue(wants_native(["VisitorsTracker", "native"]))
+
+    def test_it_looks_where_the_app_is_told_to_be_installed(self):
+        readme = (self.root / "installer" / "README-macos.txt").read_text()
+        self.assertIn("/Applications/VisitorsTracker.app", self.text)
+        self.assertIn("Applications", readme)
+
+    def test_it_says_something_useful_when_the_app_is_not_installed(self):
+        # Opened before the app is dragged across, it must not flash a
+        # Terminal window and vanish.
+        self.assertIn("is not in Applications", self.text)
+        self.assertIn("read -r -p", self.text)
+
+    def test_the_readme_explains_which_window_each_one_opens(self):
+        readme = (self.root / "installer" / "README-macos.txt").read_text()
+        self.assertIn("VisitorsTracker (native).command", readme)
+        self.assertIn("Which window you get", readme)
+        # And the way through if macOS blocks the launcher as well.
+        self.assertIn("open -n /Applications/VisitorsTracker.app --args native",
+                      readme)
 
 
 class MacDeploymentTargetTests(TestCase):
