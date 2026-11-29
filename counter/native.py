@@ -718,13 +718,20 @@ class EventSettings(FormPanel):
 
 BOARD_STYLE = """
 QWidget#board { background: #000000; }
-QLabel#boardClock { color: #9aa3b2; font-size: 34px; }
-QLabel#boardCaption { color: #9aa3b2; font-size: 26px;
-                      letter-spacing: 4px; }
-QLabel#boardIn { color: #3ddc84; font-size: 190px; font-weight: 700; }
-QLabel#boardOut { color: #ff8a65; font-size: 190px; font-weight: 700; }
+QLabel#boardClock { color: #9aa3b2; }
+QLabel#boardCaption { color: #9aa3b2; letter-spacing: 4px; }
+QLabel#boardInCaption { color: #6f7a8a; letter-spacing: 6px; }
+QLabel#boardIn { color: #3ddc84; font-weight: 700; }
+QLabel#boardOut { color: #ff8a65; font-weight: 600; }
 QLabel#boardHint { color: #4a5261; font-size: 15px; }
 """
+
+# What each piece takes of the board's height. IN is the number anybody
+# looks for; OUT is there to be checked, not read across a room. Sizes are
+# worked out from the height rather than fixed, so the same board fits a
+# window and a wall display without anything running off the edge.
+BOARD_SCALE = {"clock": 0.055, "caption": 0.040, "in": 0.46,
+               "out_caption": 0.028, "out": 0.085}
 
 
 class BoardPanel(QtWidgets.QWidget):
@@ -741,7 +748,8 @@ class BoardPanel(QtWidgets.QWidget):
         self.setStyleSheet(BOARD_STYLE)
 
         box = QtWidgets.QVBoxLayout(self)
-        box.setContentsMargins(40, 30, 40, 30)
+        box.setContentsMargins(40, 24, 40, 24)
+        box.setSpacing(0)
 
         self.clock = QtWidgets.QLabel("")
         self.clock.setObjectName("boardClock")
@@ -749,22 +757,33 @@ class BoardPanel(QtWidgets.QWidget):
         box.addWidget(self.clock)
         box.addStretch(1)
 
-        counts = QtWidgets.QHBoxLayout()
+        # IN, as big as the board allows.
+        self.in_caption = QtWidgets.QLabel("IN")
+        self.in_caption.setObjectName("boardCaption")
+        self.in_caption.setAlignment(QtCore.Qt.AlignCenter)
+        box.addWidget(self.in_caption)
+
         self.numbers = {}
-        for key, title, name in (("in", "IN", "boardIn"),
-                                 ("out", "OUT", "boardOut")):
-            column = QtWidgets.QVBoxLayout()
-            label = QtWidgets.QLabel(title)
-            label.setObjectName("boardCaption")
-            label.setAlignment(QtCore.Qt.AlignCenter)
-            value = QtWidgets.QLabel("0")
-            value.setObjectName(name)
-            value.setAlignment(QtCore.Qt.AlignCenter)
-            column.addWidget(label)
-            column.addWidget(value)
-            counts.addLayout(column, 1)
-            self.numbers[key] = value
-        box.addLayout(counts)
+        value = QtWidgets.QLabel("0")
+        value.setObjectName("boardIn")
+        value.setAlignment(QtCore.Qt.AlignCenter)
+        box.addWidget(value)
+        self.numbers["in"] = value
+
+        box.addStretch(1)
+
+        # OUT underneath, small: a figure to check rather than read from
+        # the far side of a room.
+        self.out_caption = QtWidgets.QLabel("OUT")
+        self.out_caption.setObjectName("boardInCaption")
+        self.out_caption.setAlignment(QtCore.Qt.AlignCenter)
+        box.addWidget(self.out_caption)
+
+        out = QtWidgets.QLabel("0")
+        out.setObjectName("boardOut")
+        out.setAlignment(QtCore.Qt.AlignCenter)
+        box.addWidget(out)
+        self.numbers["out"] = out
 
         box.addStretch(1)
         self.hint = QtWidgets.QLabel("Press Escape to leave full screen")
@@ -775,6 +794,7 @@ class BoardPanel(QtWidgets.QWidget):
 
         # Set by the window: how to put this back in its tab afterwards.
         self.home = None
+        self.fit()
 
     def tick(self):
         """Current time, and the counts, straight from the database."""
@@ -796,6 +816,41 @@ class BoardPanel(QtWidgets.QWidget):
             return
         self.numbers["in"].setText(str(total_in))
         self.numbers["out"].setText(str(total_out))
+        self.fit()          # a longer number needs a smaller one
+
+    def fit(self):
+        """Size every piece from the board's own height.
+
+        A board that fits a tab is tiny on a 32-inch screen, and one sized
+        for the screen runs off the edge of a tab. Nothing here is a fixed
+        point size for that reason.
+        """
+        height = max(self.height(), 180)
+        available = max(self.width() - 80, 120)     # the side margins
+        for label, key in ((self.clock, "clock"),
+                           (self.in_caption, "caption"),
+                           (self.numbers["in"], "in"),
+                           (self.out_caption, "out_caption"),
+                           (self.numbers["out"], "out")):
+            font = label.font()
+            size = max(10, int(height * BOARD_SCALE[key]))
+            font.setPixelSize(size)
+
+            # Height alone is not enough: a tall narrow window gave a
+            # three-digit count a font 414px tall needing 696px of a 560px
+            # window, and the number ran off both sides. Shrink until the
+            # text it is actually showing fits across.
+            text = label.text()
+            if text:
+                wide = QtGui.QFontMetrics(font).horizontalAdvance(text)
+                if wide > available:
+                    size = max(10, int(size * available / wide))
+                    font.setPixelSize(size)
+            label.setFont(font)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit()
 
     def keyPressEvent(self, event):
         if event.key() == QtCore.Qt.Key_Escape and self.isFullScreen():

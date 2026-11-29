@@ -7493,6 +7493,54 @@ class NativeWindowTests(TestCase):
         self.window.board.tick()
         self.assertEqual(self.window.board.numbers["in"].text(), "13")
 
+    def board_at(self, width, height):
+        """A board of a known size.
+
+        The one in the window is inside a layout, which owns its size --
+        resize() on it does nothing, the font falls to its minimum, and a
+        test that measures it is measuring the layout rather than the
+        board. These three were written that way at first, and the
+        fits-across test passed because tiny text always fits.
+        """
+        from counter.native import BoardPanel
+
+        board = BoardPanel()
+        self.addCleanup(board.deleteLater)
+        board.resize(width, height)
+        return board
+
+    def test_in_is_the_big_number_and_out_is_the_small_one(self):
+        board = self.board_at(1200, 700)
+        board.tick()
+        big = board.numbers["in"].font().pixelSize()
+        small = board.numbers["out"].font().pixelSize()
+        self.assertGreater(big, small * 3,
+                           "IN is what gets read across a room")
+
+    def test_the_board_sizes_itself_to_the_window(self):
+        sizes = []
+        for width, height in ((640, 360), (1512, 850), (2560, 1440)):
+            board = self.board_at(width, height)
+            board.tick()
+            sizes.append(board.numbers["in"].font().pixelSize())
+        self.assertEqual(sizes, sorted(sizes),
+                         "a bigger screen should get bigger numbers")
+        self.assertGreater(sizes[-1], sizes[0] * 2)
+
+    def test_a_long_count_does_not_run_off_the_sides(self):
+        # A three-digit count once needed 696px of a 560px window.
+        from PySide6 import QtGui
+
+        for width, height in ((640, 900), (480, 320), (900, 500)):
+            board = self.board_at(width, height)
+            for count in ("7", "137", "28461", "1234567"):
+                board.numbers["in"].setText(count)
+                board.fit()
+                metrics = QtGui.QFontMetrics(board.numbers["in"].font())
+                self.assertLessEqual(
+                    metrics.horizontalAdvance(count), width - 80,
+                    f"{count} runs off a {width}x{height} board")
+
     def test_the_board_can_be_thrown_full_screen_and_come_back(self):
         board = self.window.board
         board.go_full_screen()
