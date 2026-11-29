@@ -7517,15 +7517,63 @@ class NativeWindowTests(TestCase):
         self.assertEqual(figures["in"].value.text(), "12")
         self.assertEqual(figures["out"].value.text(), "5")
 
-    def test_the_dashboard_has_a_row_per_day(self):
-        self.assertEqual(self.window.dashboard.table.rowCount(), 30)
+    def test_the_dashboard_opens_on_today(self):
+        # The figure wanted off a screen is almost always the one from the
+        # day you are standing in.
+        dashboard = self.window.dashboard
+        self.assertEqual(dashboard.range_choice.currentText(), "Today")
+        self.assertEqual(dashboard.table.rowCount(), 1)
+        self.assertEqual(self.window.status.text().split(".")[0], "Today")
+
+    def test_today_leaves_out_every_other_day(self):
+        from datetime import timedelta
+
+        from counter.models import Crossing
+
+        # 12 in and 5 out happened today in setUp; these did not.
+        old = timezone.now() - timedelta(days=4)
+        for i in range(40):
+            Crossing.objects.create(camera=self.camera, direction="in",
+                                    track_id=400 + i, occurred_at=old)
+        dashboard = self.window.dashboard
+        dashboard.reload()
+        self.assertEqual(dashboard.figures["visits"].value.text(), "12")
+
+        dashboard.range_choice.setCurrentText("7 days")
+        dashboard.reload()
+        self.assertEqual(dashboard.figures["visits"].value.text(), "52")
+
+    def test_a_longer_range_gives_a_row_per_day(self):
+        dashboard = self.window.dashboard
+        dashboard.range_choice.setCurrentText("30 days")
+        dashboard.reload()
+        self.assertEqual(dashboard.table.rowCount(), 30)
+
+    def test_the_ranges_offered_start_with_today(self):
+        choice = self.window.dashboard.range_choice
+        offered = [choice.itemText(i) for i in range(choice.count())]
+        self.assertEqual(offered[0], "Today")
+        self.assertIn("A year", offered)
 
     def test_the_csv_is_the_one_the_web_version_sends(self):
+        dashboard = self.window.dashboard
+        dashboard.range_choice.setCurrentText("30 days")
+        dashboard.reload()
         with tempfile.TemporaryDirectory() as tmp:
             native = pathlib.Path(tmp) / "native.csv"
-            self.window.dashboard.write_csv(native)
+            dashboard.write_csv(native)
             web = self.client.get("/api/v1/daily/?days=30&format=csv").content
             self.assertEqual(native.read_bytes(), web)
+
+    def test_the_csv_follows_the_range_on_screen(self):
+        # Exporting after choosing Today should not quietly send a month.
+        dashboard = self.window.dashboard
+        with tempfile.TemporaryDirectory() as tmp:
+            native = pathlib.Path(tmp) / "today.csv"
+            dashboard.write_csv(native)
+            lines = native.read_text().splitlines()
+        self.assertEqual(len(lines), 2, "a header and one day")
+        self.assertIn(timezone.localtime().date().isoformat(), lines[1])
 
     def test_cancelling_the_save_dialog_is_not_an_error(self):
         from PySide6 import QtWidgets

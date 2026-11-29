@@ -127,7 +127,12 @@ DASHBOARD_COLUMNS = [
     ("peak", "Peak inside"),
 ]
 
-RANGES = [("7 days", 7), ("30 days", 30), ("90 days", 90), ("A year", 365)]
+RANGES = [("Today", 1), ("7 days", 7), ("30 days", 30), ("90 days", 90),
+          ("A year", 365)]
+
+# What the dashboard opens on. Today, because the figure somebody wants off
+# a screen is almost always the one from the day they are standing in.
+DEFAULT_RANGE = "Today"
 
 
 class DashboardPanel(QtWidgets.QWidget):
@@ -140,7 +145,7 @@ class DashboardPanel(QtWidgets.QWidget):
     def __init__(self, say):
         super().__init__()
         self.say = say
-        self.days = 30
+        self.days = dict(RANGES)[DEFAULT_RANGE]
         self.rows = []
 
         box = QtWidgets.QVBoxLayout(self)
@@ -151,7 +156,9 @@ class DashboardPanel(QtWidgets.QWidget):
         self.range_choice = QtWidgets.QComboBox()
         for label, _days in RANGES:
             self.range_choice.addItem(label)
-        self.range_choice.setCurrentIndex(1)
+        # By name, not by position: adding a range should not silently
+        # change which one the dashboard opens on.
+        self.range_choice.setCurrentText(DEFAULT_RANGE)
         self.range_choice.currentIndexChanged.connect(lambda _i: self.reload())
         top.addWidget(self.range_choice)
         refresh = QtWidgets.QPushButton("Refresh")
@@ -207,7 +214,9 @@ class DashboardPanel(QtWidgets.QWidget):
         self.figures["in"].set(total_in)
         self.figures["out"].set(total_out)
         self.figures["agreement"].set(f"{overall['agreement']:.2f}")
-        self.say(f"{len(self.rows)} day(s). "
+        span = ("Today" if len(self.rows) == 1
+                else f"{len(self.rows)} days")
+        self.say(f"{span}. "
                  + ("Figures worth quoting." if overall["trustworthy"]
                     else "In and out disagree; see 'Checking accuracy'."))
 
@@ -815,6 +824,7 @@ class NativeWindow(QtWidgets.QMainWindow):
     def __init__(self):
         super().__init__()
         self.views: dict[int, CameraView] = {}
+        self.messages = {}
         self.closing = False
         self.settings = None
         self.events = None
@@ -832,13 +842,30 @@ class NativeWindow(QtWidgets.QMainWindow):
         box = QtWidgets.QVBoxLayout(body)
         box.setContentsMargins(0, 0, 0, 0)
         self.tabs = QtWidgets.QTabWidget()
+        self.tabs.currentChanged.connect(self.tab_changed)
         box.addWidget(self.tabs, 1)
         self.status = caption("starting")
         self.status.setContentsMargins(12, 6, 12, 6)
         box.addWidget(self.status)
         self.setCentralWidget(body)
 
-    def say(self, text, bad=False):
+    def say(self, text, bad=False, panel=None):
+        """Put a line in the status bar, and remember whose it was.
+
+        One bar is shared by every panel, so without this the last one to
+        speak wins -- at startup that was Settings saying "No events yet"
+        over the dashboard's summary of the day.
+        """
+        self.status.setText(text)
+        self.status.setStyleSheet("color: #ff8a65;" if bad else "")
+        owner = panel if panel is not None else self.tabs.currentWidget()
+        if owner is not None:
+            self.messages[owner] = (text, bad)
+
+    def tab_changed(self, index):
+        """Show the message belonging to the tab now in front."""
+        widget = self.tabs.widget(index)
+        text, bad = self.messages.get(widget, ("", False))
         self.status.setText(text)
         self.status.setStyleSheet("color: #ff8a65;" if bad else "")
 
@@ -869,21 +896,26 @@ class NativeWindow(QtWidgets.QMainWindow):
 
     def add_dashboard_tab(self):
         """First tab, because the totals are what gets asked for."""
-        self.dashboard = DashboardPanel(self.say)
+        self.dashboard = DashboardPanel(
+            lambda text, bad=False: self.say(text, bad, panel=self.dashboard))
         self.tabs.insertTab(0, self.dashboard, "Dashboard")
         self.dashboard.reload()
 
     def add_settings_tab(self):
         """Settings last, so the pictures come first."""
         holder = QtWidgets.QTabWidget()
-        self.settings = CameraSettings(self.say, on_change=self.forget_views)
-        self.events = EventSettings(self.say)
+        self.settings = CameraSettings(
+            lambda text, bad=False: self.say(text, bad, panel=holder),
+            on_change=self.forget_views)
+        self.events = EventSettings(
+            lambda text, bad=False: self.say(text, bad, panel=holder))
         holder.addTab(self.settings, "Cameras")
         holder.addTab(self.events, "Events")
         self.tabs.addTab(holder, "Settings")
         self.settings_holder = holder
         self.settings.reload()
         self.events.reload()
+        self.tab_changed(self.tabs.currentIndex())
 
     def view_for(self, camera_id, name):
         view = self.views.get(camera_id)

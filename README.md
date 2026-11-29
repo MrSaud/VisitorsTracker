@@ -282,7 +282,10 @@ throws it on the screen, Escape brings it back. It is deliberately not the
 dashboard -- no history, no table, nothing needing close reading.
 
 The Dashboard shows the day-by-day figures -- in, out, visits, at_least,
-agreement and peak occupancy -- over 7, 30, 90 or 365 days, with the
+agreement and peak occupancy -- for today, or over 7, 30, 90 or 365 days.
+It opens on today, because the figure wanted off a screen is almost always
+the one from the day you are standing in. The export follows whatever is
+on screen, so choosing today and pressing Export CSV sends one day, with the
 headline attendance estimate above them and a line saying whether the
 figures are worth quoting. Export CSV asks where to put the file and
 writes it. It reads the same report and writes the same columns as both
