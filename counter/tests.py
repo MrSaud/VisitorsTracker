@@ -6127,17 +6127,17 @@ class MacPackagingScriptTests(TestCase):
         self.assertIn("--identifier com.visitorstracker.desktop",
                       self.script.read_text())
 
-    def test_it_ships_the_launcher_for_the_native_window(self):
-        # Double-clicking the app gives the web window. Until this was in
-        # the image, the native one could only be opened by a line typed
-        # into Terminal on the Mac it was installed on.
+    def test_it_ships_the_launcher_for_the_web_window(self):
+        # The app itself opens the native window, so the launcher in the
+        # image is for the other one. Nothing extra is installed for it:
+        # it is the same binary with a word after it.
         text = self.script.read_text()
-        self.assertIn("native-launcher.command", text)
-        self.assertIn('"$STAGE/VisitorsTracker (native).command"', text)
-        self.assertIn('chmod +x "$STAGE/VisitorsTracker (native).command"',
+        self.assertIn("web-launcher.command", text)
+        self.assertIn('"$STAGE/VisitorsTracker (web admin).command"', text)
+        self.assertIn('chmod +x "$STAGE/VisitorsTracker (web admin).command"',
                       text)
         self.assertTrue(
-            (self.root / "installer" / "native-launcher.command").exists())
+            (self.root / "installer" / "web-launcher.command").exists())
 
     def test_it_ships_the_readme_it_names(self):
         readme = self.root / "installer" / "README-macos.txt"
@@ -6164,36 +6164,60 @@ class MacPackagingScriptTests(TestCase):
         self.assertIn("x86_64.dmg", text)
 
 
-class NativeLauncherTests(TestCase):
-    """The file that opens the native window on somebody else's Mac.
+class DefaultWindowTests(TestCase):
+    """Double-clicking the app opens the native window.
 
-    One binary draws either window, chosen by an argument, so the launcher
-    is the whole difference between them. It has to survive being copied
-    off a disk image by somebody who will not read a shell script.
+    It used to open the web one, which meant the window the app exists for
+    could only be reached by a file dragged out of the disk image or a line
+    typed into Terminal. The web admin is the occasional errand, so it is
+    the one that takes an argument now.
     """
 
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
         cls.root = pathlib.Path(settings.BASE_DIR)
-        cls.path = cls.root / "installer" / "native-launcher.command"
-        cls.text = cls.path.read_text()
+        cls.launcher = cls.root / "installer" / "web-launcher.command"
+        cls.text = cls.launcher.read_text()
 
-    def test_it_is_executable_and_a_shell_script(self):
-        # A .command without the bit set opens in a text editor.
-        self.assertTrue(os.access(self.path, os.X_OK))
-        self.assertTrue(self.text.startswith("#!/bin/bash"))
+    def test_no_argument_means_the_native_window(self):
+        from app_main import wants_native
 
-    def test_it_asks_for_the_native_window(self):
-        self.assertIn("--args native", self.text)
+        self.assertTrue(wants_native(["VisitorsTracker"]))
+
+    def test_the_old_native_argument_still_works(self):
+        # It is written into launchers people already have on a Desktop.
         from app_main import wants_native
 
         self.assertTrue(wants_native(["VisitorsTracker", "native"]))
+        self.assertTrue(wants_native(["VisitorsTracker", "--native"]))
 
-    def test_it_looks_where_the_app_is_told_to_be_installed(self):
-        readme = (self.root / "installer" / "README-macos.txt").read_text()
+    def test_the_web_window_has_to_be_asked_for(self):
+        from app_main import wants_native
+
+        for word in ("web", "--web", "admin", "--admin"):
+            self.assertFalse(wants_native(["VisitorsTracker", word]), word)
+
+    def test_the_environment_can_pick_the_web_window_too(self):
+        from app_main import wants_native
+
+        with patch.dict(os.environ, {"VISITORSTRACKER_UI": "web"}):
+            self.assertFalse(wants_native(["VisitorsTracker"]))
+        with patch.dict(os.environ, {"VISITORSTRACKER_UI": "native"}):
+            self.assertTrue(wants_native(["VisitorsTracker"]))
+
+    def test_a_management_command_still_runs_as_one(self):
+        # "migrate" is not a window, and must not be swallowed by either.
+        source = (self.root / "app_main.py").read_text()
+        self.assertIn("picked in UI_ARGS", source)
+        self.assertIn("execute_from_command_line", source)
+
+    def test_the_launcher_is_executable_and_asks_for_the_web_window(self):
+        # A .command without the bit set opens in a text editor.
+        self.assertTrue(os.access(self.launcher, os.X_OK))
+        self.assertTrue(self.text.startswith("#!/bin/bash"))
+        self.assertIn("--args web", self.text)
         self.assertIn("/Applications/VisitorsTracker.app", self.text)
-        self.assertIn("Applications", readme)
 
     def test_it_says_something_useful_when_the_app_is_not_installed(self):
         # Opened before the app is dragged across, it must not flash a
@@ -6201,13 +6225,17 @@ class NativeLauncherTests(TestCase):
         self.assertIn("is not in Applications", self.text)
         self.assertIn("read -r -p", self.text)
 
-    def test_the_readme_explains_which_window_each_one_opens(self):
+    def test_the_readme_says_the_app_opens_the_counting_window(self):
         readme = (self.root / "installer" / "README-macos.txt").read_text()
-        self.assertIn("VisitorsTracker (native).command", readme)
-        self.assertIn("Which window you get", readme)
-        # And the way through if macOS blocks the launcher as well.
-        self.assertIn("open -n /Applications/VisitorsTracker.app --args native",
+        self.assertIn("VisitorsTracker (web admin).command", readme)
+        self.assertIn("open -n /Applications/VisitorsTracker.app --args web",
                       readme)
+        # And that the web window is not a second installation.
+        self.assertIn("Nothing extra is installed for it", readme)
+
+    def test_the_readme_does_not_still_send_people_to_a_native_launcher(self):
+        readme = (self.root / "installer" / "README-macos.txt").read_text()
+        self.assertNotIn("(native).command", readme)
 
 
 class MacDeploymentTargetTests(TestCase):

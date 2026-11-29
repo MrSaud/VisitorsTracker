@@ -81,24 +81,39 @@ def wants_a_reader(argv):
 
 
 # Which window to open. "native" is the Qt window, with no web server in
-# it at all; the default is the web version in a webview. Chosen by
-# argument or by environment so one binary does either without a second
-# build -- which is why the disk image ships a .command launcher rather
-# than a second application.
+# it at all; "web" is the older one, a webview onto the local server.
+#
+# Native is the default, and the default is the whole point: the app's job
+# is counting at a door, and that is the window that does it. The web one
+# holds the things wanted once a month -- more than one login, the rows
+# browsable one at a time, the HTTP API -- and an argument is a fair price
+# for those. One binary still does either, so there is nothing extra to
+# install for the web window; it is the same program with a word after it.
 NATIVE_ARGS = {"native", "--native"}
+WEB_ARGS = {"web", "--web", "admin", "--admin"}
+UI_ARGS = NATIVE_ARGS | WEB_ARGS
 
 
 def wants_native(argv) -> bool:
-    if len(argv) > 1 and argv[1] in NATIVE_ARGS:
-        return True
-    return os.environ.get("VISITORSTRACKER_UI", "").strip().lower() == "native"
+    """Which window was asked for. Native unless something says web."""
+    if len(argv) > 1 and argv[1] in UI_ARGS:
+        return argv[1] in NATIVE_ARGS
+    return os.environ.get("VISITORSTRACKER_UI", "").strip().lower() != "web"
 
 
 def main():
-    if wants_native(sys.argv):
-        from counter.native import main as run_native
+    picked = sys.argv[1] if len(sys.argv) > 1 else ""
 
-        raise SystemExit(run_native())
+    if not picked or picked in UI_ARGS:
+        if wants_native(sys.argv):
+            from counter.native import main as run_native
+
+            raise SystemExit(run_native())
+
+        from counter.desktop import main as run_window
+
+        run_window()
+        return
 
     if len(sys.argv) > 1:
         console = attach_console()
@@ -118,10 +133,6 @@ def main():
                 except Exception:
                     pass
         return
-
-    from counter.desktop import main as run_window
-
-    run_window()
 
 
 if __name__ == "__main__":

@@ -254,12 +254,20 @@ permission is granted. Run it there before trusting a single count.
 
 ### The native window
 
-There is a second window with no web server and no browser in it, run with
-`native` as an argument or `VISITORSTRACKER_UI=native`:
+The window with no web server and no browser in it, and **what the app
+opens by default** -- the counting is what it is for:
 
 ```bash
-VisitorsTracker native
+VisitorsTracker              # the native window
+VisitorsTracker web          # the older webview onto the local server
 ```
+
+`VISITORSTRACKER_UI=web` does the same as the argument, and `native` is
+still accepted so launchers written before the default changed keep
+working. A first argument that is not one of those is a management
+command, as it always was. The disk image carries a
+"VisitorsTracker (web admin).command" launcher for the web window, which
+installs nothing: it is this same binary with a word after it.
 
 It runs the same workers and takes each annotated frame **straight from
 the worker** -- no JPEG encode, no HTTP, no decode. It has four kinds of

@@ -119,12 +119,12 @@ ln -s /Applications "$STAGE/Applications"
   echo
   cat "$PROJECT/installer/README-macos.txt"
 } > "$STAGE/Read me first.txt"
-# The native window is the same binary with one argument, so it ships as a
-# launcher rather than a second app. Without this the only way to open it on
-# a Mac that is not this one was a line typed into Terminal.
-cp "$PROJECT/installer/native-launcher.command" \
-   "$STAGE/VisitorsTracker (native).command"
-chmod +x "$STAGE/VisitorsTracker (native).command"
+# The app opens the native window, which is what it is for. The web window
+# is the same binary with one argument, so it ships as a launcher rather
+# than a second app -- nothing extra is installed for it.
+cp "$PROJECT/installer/web-launcher.command" \
+   "$STAGE/VisitorsTracker (web admin).command"
+chmod +x "$STAGE/VisitorsTracker (web admin).command"
 # Shipped beside the app so whoever ends up with it can remove it cleanly,
 # without needing the repository or asking whoever installed it.
 cp "$PROJECT/installer/UNINSTALL-macos.txt" "$STAGE/Uninstalling.txt"

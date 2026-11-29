@@ -10,10 +10,13 @@ Installing
    Do this first. Opening it from inside the disk image makes the next
    step harder than it needs to be.
 
-   Drag "VisitorsTracker (native).command" somewhere too -- the Desktop
-   or Applications, wherever you will look for it. It opens the other of
-   the two windows, described below. Anything left on the disk image
-   goes away when the image is ejected.
+   That is the whole installation. There is nothing else to install and
+   no web server to set up.
+
+   The disk image also holds "VisitorsTracker (web admin).command". You
+   only need it for the few things listed under "The other window" below;
+   drag it out if you want it, since anything left on the disk image goes
+   away when the image is ejected.
 
 2. Double-click it. You will get
 
@@ -58,35 +61,42 @@ Starting it
 The first launch takes about half a minute: it prepares its database and
 loads the detector before the window appears. Later launches are quicker.
 
-Which window you get
---------------------
-There are two, and the app is one program that draws either:
+What you get
+------------
+Double-clicking VisitorsTracker opens the window it is for: live cameras,
+the dashboard with its two CSV exports, a board for a wall display, and
+settings for cameras and events. No browser, no server to start, nothing
+to sign in to -- it opens straight into the cameras.
 
-  Double-click the app              the web window
-  Double-click the .command file    the native window
+That is all most installations ever need.
 
-The NATIVE window is the one to use for counting at a door. Live cameras,
-the dashboard with both CSV exports, the board for a wall display, and
-settings for cameras and events. No web server, no browser, nothing to
-sign in to -- it opens straight into the cameras.
+The other window
+----------------
+The same program can also draw an older window with a web admin in it,
+for the things the main one leaves out:
 
-The WEB window is the older one and holds what the native one leaves out:
-more than one user account with separate permissions, the alert settings,
-and the crossings browsable one by one in the admin. If you do not need
-those, you do not need it.
+  - more than one login, with separate permissions
+  - crossings and alerts listed one at a time, searchable
+  - the HTTP API, for another system to pull the figures
 
-The first time you double-click the .command file, macOS may block it the
-same way it blocked the app -- the same Open Anyway in System Settings
-clears it, once. If you would rather not, this line in Terminal does the
-same thing with nothing to approve:
+Nothing extra is installed for it. "VisitorsTracker (web admin).command"
+in the disk image opens it, or this line in Terminal does the same:
 
-    open -n /Applications/VisitorsTracker.app --args native
+    open -n /Applications/VisitorsTracker.app --args web
 
-Both windows read and write the same database, so a camera added in one
-is there in the other, and the counting history is one history.
+The first time you double-click that .command file, macOS may block it
+the way it blocked the app; the same Open Anyway in System Settings
+clears it, once. The Terminal line needs no approval at all.
 
-First run (web window)
-----------------------
+Alerts do not need it. Capacity and camera-health alerts are raised by
+the counting itself and sent by webhook or email whichever window is
+open; the web admin is only where you read them afterwards.
+
+Both windows read and write one database, so a camera added in one is
+there in the other and the counting history is a single history.
+
+First run (web window only)
+---------------------------
 An administrator account is created for you, and the dashboard shows the
 username and password at the top, with a Copy password button next to it --
 the password is generated and long, so copy it rather than retyping it. Use
