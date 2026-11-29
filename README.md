@@ -252,6 +252,50 @@ actually loaded, migrations, the port, `DEBUG`, and the cameras. With
 `--cameras` it tries to open each one, which is the step that proves the
 permission is granted. Run it there before trusting a single count.
 
+### The native window
+
+There is a second window with no web server and no browser in it, run with
+`native` as an argument or `VISITORSTRACKER_UI=native`:
+
+```bash
+VisitorsTracker native
+```
+
+It runs the same workers and takes each annotated frame **straight from
+the worker** -- no JPEG encode, no HTTP, no decode. A Settings tab adds,
+edits and starts cameras: name, source, active, line position and
+orientation, direction, and the four zoom values. Saving restarts that
+camera, because a worker reads its settings when it starts and the new
+line would otherwise sit in the database doing nothing. Validation is the
+model's own, so a zoom box the wrong way up is refused here exactly as it
+is in the admin.
+
+Events, users, alerts and the CSV exports stay in the web version's admin.
+They are occasional, the admin does them properly, and rebuilding user
+management in Tk would be a lot of work for something touched twice a year.
+
+Tk because it is already inside the interpreter this app ships -- tkinter
+is in both frozen Pythons and Pillow is already a dependency, so the native
+window adds nothing to the download. Qt would have roughly tripled a 120MB
+disk image to show a picture and some numbers.
+
+**It cannot open a local camera on macOS.** Every attempt fails with "not
+authorized to capture video" and OpenCV's "can not spin main run loop from
+other thread". AVFoundation will only set a capture device up while a Cocoa
+run loop is turning on the main thread; pywebview runs one, Tk here does
+not. Established by A/B on the identical bundle: web mode counts at
+18.3fps, native mode cannot open the device at all, so it is not the
+permission, the build or the camera.
+
+Sources that need no permission work completely. Pointed at a video file
+it counted 20 crossings from 14 tracks -- identical to the web version on
+the same clip -- with no server and no errors, and a camera configured
+from scratch through the Settings tab started and counted at 22fps. RTSP
+is the same no-permission category, though that is reasoning rather than a
+measurement.
+
+So: usable today for network cameras, not for a USB one on a Mac.
+
 ### Standalone apps
 
 For a machine with no Python on it, `VisitorsTracker.spec` builds one

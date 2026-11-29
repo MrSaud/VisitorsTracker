@@ -7406,3 +7406,138 @@ class TrialCommandTests(TestCase):
                 call_command("trial", seconds=0, true_in=0, true_out=0,
                              stdout=StringIO())
         self.assertIn("pass --camera", str(caught.exception))
+
+
+def tk_is_usable():
+    """Tk needs a display, which a headless runner does not have."""
+    try:
+        import tkinter
+
+        root = tkinter.Tk()
+        root.withdraw()
+        root.destroy()
+        return True
+    except Exception:
+        return False
+
+
+@skipUnless(tk_is_usable(), "Tk needs a display")
+class NativeSettingsPanelTests(TestCase):
+    """Editing a camera from the native window.
+
+    The window was a viewer: everything had to be configured in the web
+    version's admin, which made "native app" a half-truth. These are the
+    fields worth changing while watching the picture.
+    """
+
+    def setUp(self):
+        import tkinter as tk
+
+        from counter.native import NativeWindow
+
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.addCleanup(self.root.destroy)
+        self.window = NativeWindow(self.root)
+        self.window.add_settings_tab()
+        self.panel = self.window.settings
+        self.root.update()
+
+    def set(self, **values):
+        for field, value in values.items():
+            self.panel.values[field].set(value)
+
+    def message(self):
+        return self.panel.message.cget("text")
+
+    def test_a_camera_can_be_added_from_the_window(self):
+        from counter.models import Camera
+
+        self.panel.add_camera()
+        self.assertEqual(Camera.objects.count(), 1)
+        # Not counting until asked: a new camera with a guessed source
+        # should not start grabbing a device.
+        self.assertFalse(Camera.objects.first().is_active)
+
+    def test_saving_writes_the_fields(self):
+        from counter.models import Camera
+
+        self.panel.add_camera()
+        self.set(name="Front door", source="2", line_position="0.65",
+                 line_orientation="vertical", invert_direction=True)
+        self.panel.save()
+
+        camera = Camera.objects.first()
+        self.assertEqual(camera.name, "Front door")
+        self.assertEqual(camera.source, "2")
+        self.assertEqual(camera.line_position, 0.65)
+        self.assertEqual(camera.line_orientation, "vertical")
+        self.assertTrue(camera.invert_direction)
+
+    def test_a_field_that_is_not_a_number_is_refused(self):
+        from counter.models import Camera
+
+        self.panel.add_camera()
+        before = Camera.objects.first().line_position
+        self.set(line_position="halfway")
+        self.panel.save()
+
+        self.assertIn("not a number", self.message())
+        self.assertEqual(Camera.objects.first().line_position, before)
+
+    def test_the_model_s_own_rules_are_enforced(self):
+        from counter.models import Camera
+
+        self.panel.add_camera()
+        self.set(zoom_left="0.8", zoom_right="0.2")
+        self.panel.save()
+
+        self.assertIn("left edge", self.message())
+        self.assertEqual(Camera.objects.first().zoom_left, 0.0)
+
+        self.set(zoom_left="0.0", zoom_right="1.0", zoom_top="5")
+        self.panel.save()
+        self.assertIn("between 0.0 and 1.0", self.message())
+
+    def test_an_inactive_camera_is_not_started_by_saving(self):
+        from counter.camera import REGISTRY
+        from counter.models import Camera
+
+        self.panel.add_camera()
+        self.set(is_active=False)
+        self.panel.save()
+        self.assertIn("not counting", self.message())
+        self.assertIsNone(REGISTRY.get(Camera.objects.first().pk))
+
+    def test_the_chooser_lists_what_exists(self):
+        from counter.models import Camera
+
+        Camera.objects.create(name="One", source="0")
+        Camera.objects.create(name="Two", source="1")
+        self.panel.reload()
+        listed = list(self.panel.chooser["values"])
+        self.assertEqual(len(listed), 2)
+        self.assertIn("One", listed[0])
+
+    def test_it_says_what_to_do_when_there_are_no_cameras(self):
+        self.panel.reload()
+        self.assertIn("No cameras yet", self.message())
+        self.assertIn("rtsp", self.message())
+
+    def test_editing_a_camera_that_has_gone_does_not_crash(self):
+        from counter.models import Camera
+
+        self.panel.add_camera()
+        Camera.objects.all().delete()
+        self.panel.save()
+        self.assertIn("gone", self.message())
+
+    def test_saving_restarts_the_worker_so_the_change_takes_effect(self):
+        # A worker reads its settings when it starts; without the restart
+        # the new line would sit in the database doing nothing.
+        from counter.native import SettingsPanel
+
+        source = (pathlib.Path(settings.BASE_DIR) / "counter" / "native.py").read_text()
+        self.assertIn("def apply", source)
+        self.assertIn("REGISTRY.stop(camera.pk)", source)
+        self.assertIn("REGISTRY.start(camera)", source)

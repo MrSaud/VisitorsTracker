@@ -96,6 +96,8 @@ class NativeWindow:
 
         self.notebook = ttk.Notebook(root)
         self.notebook.pack(fill="both", expand=True)
+        # Built later, once Django is ready: it reads the camera table.
+        self.settings = None
 
         self.status = ttk.Label(root, text="starting", style="Caption.TLabel",
                                 padding=(10, 4))
@@ -121,7 +123,31 @@ class NativeWindow:
             view = CameraView(self.notebook, camera_id, name)
             self.notebook.add(view, text=name)
             self.views[camera_id] = view
+            self.view_for_is_before_settings()
         return view
+
+    def add_settings_tab(self):
+        """The settings go last, so the pictures are the first thing seen."""
+        self.settings = SettingsPanel(self.notebook,
+                                      on_change=self.forget_views)
+        self.notebook.add(self.settings, text="Settings")
+        self.settings.reload()
+
+    def forget_views(self):
+        """Drop the camera tabs so they are rebuilt from what is running.
+
+        A camera that has just been switched off keeps a stale tab
+        otherwise, showing numbers that have stopped moving.
+        """
+        for camera_id, view in list(self.views.items()):
+            self.notebook.forget(view)
+            view.destroy()
+            del self.views[camera_id]
+
+    def view_for_is_before_settings(self):
+        """Keep the Settings tab at the end as cameras appear."""
+        if self.settings is not None:
+            self.notebook.insert("end", self.settings)
 
     def close(self):
         self.closing = True
@@ -255,6 +281,7 @@ def main(argv=None):
         """
         ask_for_the_camera()
         state["supervisor"] = start_cameras()
+        window.add_settings_tab()
         root.after(REFRESH_MS, _refresh, window)
 
     root.after(200, begin)
@@ -270,3 +297,194 @@ def main(argv=None):
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# ---------------------------------------------------------------------------
+# settings
+# ---------------------------------------------------------------------------
+
+# The fields worth changing while standing at a door with the picture in
+# front of you. Events, users and exports stay in the web version's admin:
+# they are occasional, and rebuilding them here would be a lot of work for
+# something touched twice a year.
+FIELDS = [
+    ("name", "Name", "text"),
+    ("source", "Source", "text"),
+    ("is_active", "Counting", "bool"),
+    ("line_position", "Line position (0-1)", "number"),
+    ("line_orientation", "Line orientation", "choice"),
+    ("invert_direction", "Swap in and out", "bool"),
+    ("zoom_left", "Zoom left (0-1)", "number"),
+    ("zoom_top", "Zoom top (0-1)", "number"),
+    ("zoom_right", "Zoom right (0-1)", "number"),
+    ("zoom_bottom", "Zoom bottom (0-1)", "number"),
+]
+
+
+class SettingsPanel(ttk.Frame):
+    """Edit a camera, and make the change take effect.
+
+    A worker reads its camera's settings when it starts, so saving has to
+    restart it or the new line sits in the database doing nothing.
+    """
+
+    def __init__(self, master, on_change=None):
+        super().__init__(master, padding=14)
+        self.on_change = on_change
+        self.camera_id = None
+        self.widgets = {}
+        self.values = {}
+
+        top = ttk.Frame(self)
+        top.pack(fill="x", pady=(0, 12))
+        ttk.Label(top, text="Camera", style="Caption.TLabel").pack(side="left")
+        self.chooser = ttk.Combobox(top, state="readonly", width=28)
+        self.chooser.pack(side="left", padx=8)
+        self.chooser.bind("<<ComboboxSelected>>", lambda _e: self.load_selected())
+        ttk.Button(top, text="Add a camera", command=self.add_camera).pack(side="left")
+        ttk.Button(top, text="Reload", command=self.reload).pack(side="left", padx=6)
+
+        form = ttk.Frame(self)
+        form.pack(fill="both", expand=True)
+        for row, (field, label, kind) in enumerate(FIELDS):
+            ttk.Label(form, text=label, style="Caption.TLabel").grid(
+                row=row, column=0, sticky="w", pady=3, padx=(0, 10))
+            if kind == "bool":
+                var = tk.BooleanVar()
+                widget = ttk.Checkbutton(form, variable=var)
+            elif kind == "choice":
+                var = tk.StringVar()
+                widget = ttk.Combobox(form, textvariable=var, state="readonly",
+                                      values=["horizontal", "vertical"], width=18)
+            else:
+                var = tk.StringVar()
+                widget = ttk.Entry(form, textvariable=var, width=40)
+            widget.grid(row=row, column=1, sticky="w", pady=3)
+            self.widgets[field] = widget
+            self.values[field] = var
+
+        buttons = ttk.Frame(self)
+        buttons.pack(fill="x", pady=(14, 0))
+        ttk.Button(buttons, text="Save and apply", command=self.save).pack(side="left")
+        ttk.Button(buttons, text="Undo changes", command=self.load_selected).pack(
+            side="left", padx=8)
+
+        self.message = ttk.Label(self, text="", style="Caption.TLabel",
+                                 wraplength=620, justify="left")
+        self.message.pack(fill="x", pady=(10, 0))
+
+    # -- data ------------------------------------------------------------
+
+    def cameras(self):
+        from .models import Camera
+
+        return list(Camera.objects.order_by("pk"))
+
+    def reload(self, select=None):
+        cameras = self.cameras()
+        self.chooser["values"] = [f"{c.pk}: {c.name}" for c in cameras]
+        if not cameras:
+            self.say("No cameras yet. Add one, and give it a source: 0 for "
+                     "the built-in camera, 1 for the next one, or an rtsp:// "
+                     "address, or the path to a video file.")
+            return
+        wanted = select if select is not None else self.camera_id
+        ids = [c.pk for c in cameras]
+        index = ids.index(wanted) if wanted in ids else 0
+        self.chooser.current(index)
+        self.load_selected()
+
+    def load_selected(self):
+        from .models import Camera
+
+        choice = self.chooser.get()
+        if not choice:
+            return
+        self.camera_id = int(choice.split(":", 1)[0])
+        try:
+            camera = Camera.objects.get(pk=self.camera_id)
+        except Camera.DoesNotExist:
+            self.reload()
+            return
+        for field, _label, kind in FIELDS:
+            value = getattr(camera, field)
+            self.values[field].set(bool(value) if kind == "bool" else str(value))
+        self.say("")
+
+    def say(self, text, bad=False):
+        self.message.configure(text=text,
+                               foreground="#ff8a65" if bad else "#9aa3b2")
+
+    # -- actions ---------------------------------------------------------
+
+    def add_camera(self):
+        from .models import Camera
+
+        camera = Camera(name="New camera", source="0", is_active=False)
+        camera.save()
+        self.reload(select=camera.pk)
+        self.say("Added. Set its source and name, then save. It will not "
+                 "start counting until 'Counting' is ticked.")
+
+    def save(self):
+        from django.core.exceptions import ValidationError
+
+        from .models import Camera
+
+        if self.camera_id is None:
+            self.say("Nothing to save.", bad=True)
+            return
+        try:
+            camera = Camera.objects.get(pk=self.camera_id)
+        except Camera.DoesNotExist:
+            # Reload first: it rewrites the message, and the explanation
+            # for why the form just emptied is worth more than the
+            # empty-state text.
+            self.reload()
+            self.say("That camera has gone -- something else deleted it.",
+                     bad=True)
+            return
+
+        for field, label, kind in FIELDS:
+            raw = self.values[field].get()
+            if kind == "bool":
+                setattr(camera, field, bool(raw))
+            elif kind == "number":
+                try:
+                    setattr(camera, field, float(raw))
+                except (TypeError, ValueError):
+                    self.say(f"{label}: '{raw}' is not a number.", bad=True)
+                    return
+            else:
+                setattr(camera, field, str(raw).strip())
+
+        try:
+            # The model's own rules: the zoom box must be the right way up
+            # and big enough to see anything in.
+            camera.full_clean()
+        except ValidationError as error:
+            trouble = "; ".join(
+                f"{field}: {' '.join(messages)}"
+                for field, messages in error.message_dict.items())
+            self.say(trouble, bad=True)
+            return
+
+        camera.save()
+        self.say(self.apply(camera))
+        if self.on_change:
+            self.on_change()
+
+    def apply(self, camera):
+        """Restart the worker so the new settings are the ones in use."""
+        from .camera import REGISTRY
+
+        was_running = REGISTRY.get(camera.pk) is not None
+        REGISTRY.stop(camera.pk)
+        if not camera.is_active:
+            return "Saved. This camera is not counting."
+        worker = REGISTRY.start(camera)
+        worker.join(timeout=1.5)
+        if worker.error:
+            return f"Saved, but the camera did not open: {worker.error}"
+        return ("Saved and restarted with the new settings."
+                if was_running else "Saved and started.")
