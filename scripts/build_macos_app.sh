@@ -122,6 +122,7 @@ ln -s /Applications "$STAGE/Applications"
 # Shipped beside the app so whoever ends up with it can remove it cleanly,
 # without needing the repository or asking whoever installed it.
 cp "$PROJECT/installer/UNINSTALL-macos.txt" "$STAGE/Uninstalling.txt"
+cp "$PROJECT/installer/TRIAL-protocol.txt" "$STAGE/Checking accuracy.txt"
 rm -f "$DMG"
 hdiutil create -quiet -volname "VisitorsTracker $VERSION" -srcfolder "$STAGE" \
         -ov -format UDZO "$DMG"

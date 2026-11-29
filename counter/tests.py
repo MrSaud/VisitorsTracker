@@ -7275,3 +7275,134 @@ class AttendanceIsReportedTests(TestCase):
         self.assertTrue(today)
         self.assertEqual(today[0][header.index("visits")], "7")
         self.assertEqual(today[0][header.index("at_least")], "5")
+
+
+class TrialCommandTests(TestCase):
+    """Scoring a real run against a hand tally.
+
+    Every accuracy figure in this project is inferred. This is the command
+    that would replace inference with a measurement, so its arithmetic had
+    better be right.
+    """
+
+    def setUp(self):
+        from counter.models import Camera
+
+        self.data_dir = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.data_dir, True)
+        self.camera = Camera.objects.create(name="Door", source="0")
+
+    def crossings(self, pairs):
+        """pairs of (direction, track_id), landing inside the coming run.
+
+        The command scores the window between when it starts and a second
+        later, so a crossing stamped "now" and created before the command
+        runs falls outside it -- which is correct behaviour and was wrong
+        in the first version of these tests.
+        """
+        from datetime import timedelta
+        from django.utils import timezone
+        from counter.models import Crossing
+
+        during = timezone.now() + timedelta(milliseconds=300)
+        for direction, track_id in pairs:
+            Crossing.objects.create(camera=self.camera, direction=direction,
+                                    track_id=track_id, occurred_at=during)
+
+    def run_trial(self, true_in, true_out, note=""):
+        out = StringIO()
+        with self.settings(DATA_DIR=self.data_dir):
+            call_command("trial", camera=self.camera.pk, seconds=0,
+                         true_in=true_in, true_out=true_out, note=note,
+                         stdout=out)
+        return out.getvalue()
+
+    def saved(self):
+        path = self.data_dir / "trials.jsonl"
+        return [json.loads(line) for line in
+                path.read_text().splitlines() if line.strip()]
+
+    def test_a_perfect_run_scores_zero(self):
+        self.crossings([("in", i) for i in range(5)]
+                       + [("out", 10 + i) for i in range(5)])
+        output = self.run_trial(5, 5)
+        self.assertIn("within 0.0%", output)
+        score = self.saved()[0]["score"]
+        self.assertEqual(score["in_error"], 0)
+        self.assertEqual(score["wrong_either_way"], 0)
+
+    def test_errors_in_opposite_directions_do_not_cancel(self):
+        # Four entries missed and two exits invented is six wrong, not two.
+        self.crossings([("in", i) for i in range(6)]
+                       + [("out", 100 + i) for i in range(12)])
+        output = self.run_trial(10, 10)
+        score = self.saved()[0]["score"]
+        self.assertEqual(score["in_error"], -4)
+        self.assertEqual(score["out_error"], +2)
+        self.assertEqual(score["total_error"], -2)
+        self.assertEqual(score["wrong_either_way"], 6)
+        self.assertEqual(score["error_pct"], 30.0)
+        self.assertIn("do not report this", output)
+        self.assertIn("cancelled", output)
+
+    def test_a_track_counted_twice_is_called_out(self):
+        self.crossings([("in", 1), ("in", 1), ("in", 2)])
+        output = self.run_trial(3, 0)
+        self.assertIn("already crossed", output)
+        self.assertEqual(self.saved()[0]["counted"]["repeats"], 1)
+
+    def test_it_records_the_settings_the_run_was_made_with(self):
+        # A trial nobody can reproduce is an anecdote.
+        self.camera.line_position = 0.65
+        self.camera.zoom_left, self.camera.zoom_right = 0.2, 0.8
+        self.camera.save()
+        self.crossings([("in", 1)])
+        self.run_trial(1, 0, note="line moved")
+        trial = self.saved()[0]
+        self.assertEqual(trial["line_position"], 0.65)
+        self.assertEqual(trial["zoom"], [0.2, 0.0, 0.8, 1.0])
+        self.assertEqual(trial["note"], "line moved")
+        self.assertEqual(trial["camera_name"], "Door")
+
+    def test_trials_accumulate_and_can_be_listed(self):
+        self.crossings([("in", 1)])
+        self.run_trial(1, 0, note="first")
+        self.crossings([("out", 2)])
+        self.run_trial(0, 1, note="second")
+
+        out = StringIO()
+        with self.settings(DATA_DIR=self.data_dir):
+            call_command("trial", summary=True, stdout=out)
+        listing = out.getvalue()
+        self.assertIn("2 trial(s)", listing)
+        self.assertIn("first", listing)
+        self.assertIn("second", listing)
+
+    def test_it_only_counts_crossings_inside_the_run(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from counter.models import Crossing
+
+        Crossing.objects.create(camera=self.camera, direction="in",
+                                track_id=99,
+                                occurred_at=timezone.now() - timedelta(hours=2))
+        self.crossings([("in", 1)])
+        self.run_trial(1, 0)
+        self.assertEqual(self.saved()[0]["counted"]["in"], 1)
+
+    def test_a_summary_with_nothing_recorded_says_so(self):
+        out = StringIO()
+        with self.settings(DATA_DIR=self.data_dir):
+            call_command("trial", summary=True, stdout=out)
+        self.assertIn("No trials recorded", out.getvalue())
+
+    def test_it_refuses_to_guess_which_camera(self):
+        from django.core.management.base import CommandError
+        from counter.models import Camera
+
+        Camera.objects.create(name="Other", source="1")
+        with self.settings(DATA_DIR=self.data_dir):
+            with self.assertRaises(CommandError) as caught:
+                call_command("trial", seconds=0, true_in=0, true_out=0,
+                             stdout=StringIO())
+        self.assertIn("pass --camera", str(caught.exception))

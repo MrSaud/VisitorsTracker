@@ -1,0 +1,103 @@
+Checking how accurate the counting really is
+============================================
+
+Everything the app reports about its own accuracy is inferred. It counts
+synthetic people exactly, and it looks plausible on recorded video, but
+nobody has ever stood at a real door with a tally and compared. Until that
+is done, any figure it produces is unverified.
+
+This takes about half an hour and settles it.
+
+
+What you need
+-------------
+The camera where it will actually live. Not on a desk pointing across the
+room -- the whole point is to measure the setup you intend to use.
+
+Two people is ideal: one walking, one at the keyboard. One person alone
+works, it is just slower.
+
+A way to keep a tally. Paper is fine.
+
+
+Before you start
+----------------
+Open the dashboard, go to Live cameras, and watch the picture while
+somebody walks through. Check:
+
+  - they are detected BEFORE they reach the line, not as they cross it
+  - the line is where people actually walk, not off to one side
+  - a whole person is visible when they cross, not cut off by the edge
+
+If somebody is only detected as they cross the line, stop and move the
+line further from where they come into view. That one fault accounts for
+most of the counting errors this app has had, and no trial is worth
+running until it is fixed.
+
+
+Running a trial
+---------------
+In a terminal, in the app's folder:
+
+    python manage.py trial --camera 1 --note "line at 0.5, singles"
+
+It prints what it sees, then waits. Walk people through. Press Enter. It
+asks how many really went in and how many went out. Type the true numbers
+from your tally.
+
+It then prints the error and saves the run, with the camera settings it
+was made with, so a trial can be repeated after a change and compared.
+
+In the installed Mac app, the same command is:
+
+    /Applications/VisitorsTracker.app/Contents/MacOS/VisitorsTracker \
+        trial --camera 1
+
+
+Three runs worth doing
+----------------------
+1. SINGLES. Ten people, one at a time, a few seconds apart, all entering.
+   This is the easy case. If it is not near exact, something is wrong with
+   the placement rather than the counting.
+
+2. PAIRS AND GROUPS. Ten more, in twos and threes, walking together and
+   overlapping as they pass. This is where people merge into one detection.
+
+3. BOTH DIRECTIONS. Ten in and ten out, mixed, some passing each other in
+   the doorway. This is where identities get swapped.
+
+Use --note to say which run each was, so the saved record means something
+later.
+
+
+Reading the result
+------------------
+    within 5%     good. The figures are worth reporting.
+    5 to 15%      usable. Worth moving the line and trying again.
+    over 15%      do not report these numbers yet.
+
+Two warnings matter more than the percentage:
+
+  "came from a track that had already crossed"
+      somebody was counted twice. Usually people passing each other.
+
+  "first appeared on top of the line"
+      somebody was counted as leaving who was never counted arriving.
+      Move the line further from where people come into view.
+
+To see every trial recorded so far:
+
+    python manage.py trial --summary
+
+
+If it is poor
+-------------
+Change ONE thing and run the same trial again:
+
+  - move the line (the usual fix, and the first to try)
+  - raise or lower the camera, or change its angle
+  - set a zoom region if people are small in the picture
+  - on a GoPro, use the Linear lens rather than Wide
+
+The saved record keeps the settings each run was made with, so you can
+see which change helped rather than relying on memory.
