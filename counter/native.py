@@ -853,21 +853,44 @@ class BoardPanel(QtWidgets.QWidget):
         self.fit()
 
     def keyPressEvent(self, event):
-        if event.key() == QtCore.Qt.Key_Escape and self.isFullScreen():
+        # Not isFullScreen(): the board is a frameless window rather than
+        # a full-screen one, so that flag is false even while it covers
+        # the display. Being parentless is what "popped out" means here.
+        if event.key() == QtCore.Qt.Key_Escape and self.parent() is None:
             self.leave_full_screen()
         else:
             super().keyPressEvent(event)
 
     def go_full_screen(self):
-        """Pop out of the tabs and take the screen."""
+        """Pop out of the tabs and take the whole screen.
+
+        A frameless window set to the screen's own geometry, rather than
+        showFullScreen(). Measured in the packaged app on a 1728x1117
+        display: showFullScreen gives 1728x1084 and leaves the menu bar
+        strip showing -- a band of desktop across the top of a board meant
+        to be read from the other side of a room. Adding setGeometry
+        afterwards does not help; only frameless does. It works either way
+        when run straight from Python, which is why this needed measuring
+        in the real thing rather than in development.
+        """
         self.setParent(None)
         self.setWindowTitle("VisitorsTracker")
         self.hint.show()
-        self.showFullScreen()
+        self.setWindowFlags(QtCore.Qt.Window | QtCore.Qt.FramelessWindowHint)
+        screen = (QtGui.QGuiApplication.screenAt(self.pos())
+                  or QtGui.QGuiApplication.primaryScreen())
+        if screen is not None:
+            self.setGeometry(screen.geometry())
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self.fit()
         self.setFocus()
 
     def leave_full_screen(self):
-        self.showNormal()
+        self.hide()
+        # Back to being a child widget, or the tab gets a stray window.
+        self.setWindowFlags(QtCore.Qt.Widget)
         self.hint.hide()
         if self.home is not None:
             self.home()

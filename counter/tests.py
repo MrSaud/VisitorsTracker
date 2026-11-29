@@ -7541,6 +7541,35 @@ class NativeWindowTests(TestCase):
                     metrics.horizontalAdvance(count), width - 80,
                     f"{count} runs off a {width}x{height} board")
 
+    def test_full_screen_covers_the_whole_screen(self):
+        # showFullScreen() alone left the menu bar strip showing: 1084 of
+        # a 1117-point display, a band of desktop across the top of a
+        # board meant to be read from across a room.
+        from PySide6 import QtCore, QtGui
+
+        board = self.board_at(900, 500)
+        board.go_full_screen()
+        self.addCleanup(board.close)
+        screen = (QtGui.QGuiApplication.screenAt(board.pos())
+                  or QtGui.QGuiApplication.primaryScreen())
+        self.assertIsNotNone(screen)
+        self.assertEqual(board.geometry().size(), screen.geometry().size())
+        # Frameless is what makes that true in a packaged app.
+        self.assertTrue(board.windowFlags()
+                        & QtCore.Qt.FramelessWindowHint)
+
+    def test_escape_works_even_though_it_is_not_a_full_screen_window(self):
+        from PySide6 import QtCore, QtGui
+
+        board = self.board_at(900, 500)
+        board.go_full_screen()
+        self.assertFalse(board.isFullScreen(), "frameless, not full-screen")
+        self.assertIsNone(board.parent())
+        board.keyPressEvent(QtGui.QKeyEvent(
+            QtCore.QEvent.KeyPress, QtCore.Qt.Key_Escape,
+            QtCore.Qt.NoModifier))
+        self.assertTrue(board.hint.isHidden())
+
     def test_the_board_can_be_thrown_full_screen_and_come_back(self):
         board = self.window.board
         board.go_full_screen()
