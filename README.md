@@ -262,7 +262,18 @@ VisitorsTracker native
 ```
 
 It runs the same workers and takes each annotated frame **straight from
-the worker** -- no JPEG encode, no HTTP, no decode. A Settings tab adds,
+the worker** -- no JPEG encode, no HTTP, no decode. It has three kinds of
+tab: a Dashboard, one per camera, and Settings.
+
+The Dashboard shows the day-by-day figures -- in, out, visits, at_least,
+agreement and peak occupancy -- over 7, 30, 90 or 365 days, with the
+headline attendance estimate above them and a line saying whether the
+figures are worth quoting. Export CSV asks where to put the file and
+writes it. It reads the same report and writes the same columns as both
+web downloads, byte for byte, so there is one definition of a day's
+figures rather than a second that can drift.
+
+A Settings tab adds,
 edits and starts cameras: name, source, active, line position and
 orientation, direction, and the four zoom values. Saving restarts that
 camera, because a worker reads its settings when it starts and the new

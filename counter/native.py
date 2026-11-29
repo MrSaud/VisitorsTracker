@@ -96,8 +96,9 @@ class NativeWindow:
 
         self.notebook = ttk.Notebook(root)
         self.notebook.pack(fill="both", expand=True)
-        # Built later, once Django is ready: it reads the camera table.
+        # Built later, once Django is ready: they read the database.
         self.settings = None
+        self.dashboard = None
 
         self.status = ttk.Label(root, text="starting", style="Caption.TLabel",
                                 padding=(10, 4))
@@ -125,6 +126,14 @@ class NativeWindow:
             self.views[camera_id] = view
             self.view_for_is_before_settings()
         return view
+
+    def add_dashboard_tab(self):
+        """First tab, because the totals are what gets asked for."""
+        self.dashboard = DashboardPanel(self.notebook)
+        self.notebook.insert(0, self.dashboard, text="Dashboard")
+        self.dashboard.message.pack_forget()
+        self.dashboard.message = self.status      # share the one status line
+        self.dashboard.reload()
 
     def add_settings_tab(self):
         """The settings go last, so the pictures are the first thing seen."""
@@ -281,6 +290,7 @@ def main(argv=None):
         """
         ask_for_the_camera()
         state["supervisor"] = start_cameras()
+        window.add_dashboard_tab()
         window.add_settings_tab()
         root.after(REFRESH_MS, _refresh, window)
 
@@ -488,3 +498,148 @@ class SettingsPanel(ttk.Frame):
             return f"Saved, but the camera did not open: {worker.error}"
         return ("Saved and restarted with the new settings."
                 if was_running else "Saved and started.")
+
+
+# ---------------------------------------------------------------------------
+# dashboard
+# ---------------------------------------------------------------------------
+
+DASHBOARD_COLUMNS = [
+    ("date", "Date", 110),
+    ("in", "In", 60),
+    ("out", "Out", 60),
+    ("visits", "Visits", 70),
+    ("at_least", "At least", 80),
+    ("agreement", "Agreement", 90),
+    ("peak", "Peak inside", 95),
+]
+
+RANGES = [("7 days", 7), ("30 days", 30), ("90 days", 90), ("A year", 365)]
+
+
+class DashboardPanel(ttk.Frame):
+    """The day-by-day figures, and a way to get them out as CSV.
+
+    Reads the same report the web version and both CSV downloads use, so
+    there is one definition of what a day's figures are rather than a
+    second one that can drift.
+    """
+
+    def __init__(self, master):
+        super().__init__(master, padding=14)
+        self.days = 30
+        self.rows = []
+
+        top = ttk.Frame(self)
+        top.pack(fill="x", pady=(0, 10))
+        ttk.Label(top, text="Showing", style="Caption.TLabel").pack(side="left")
+        self.range_choice = ttk.Combobox(
+            top, state="readonly", width=10,
+            values=[label for label, _days in RANGES])
+        self.range_choice.current(1)
+        self.range_choice.pack(side="left", padx=8)
+        self.range_choice.bind("<<ComboboxSelected>>", lambda _e: self.reload())
+        ttk.Button(top, text="Refresh", command=self.reload).pack(side="left")
+        ttk.Button(top, text="Export CSV", command=self.export).pack(side="right")
+
+        totals = ttk.Frame(self)
+        totals.pack(fill="x", pady=(0, 12))
+        self.totals = {}
+        for key, label in (("visits", "VISITS"), ("in", "IN"), ("out", "OUT"),
+                           ("agreement", "AGREEMENT")):
+            cell = ttk.Frame(totals)
+            cell.pack(side="left", padx=(0, 22))
+            ttk.Label(cell, text=label, style="Caption.TLabel").pack(anchor="w")
+            value = ttk.Label(cell, text="-", style="Value.TLabel")
+            value.pack(anchor="w")
+            self.totals[key] = value
+
+        self.table = ttk.Treeview(
+            self, columns=[c[0] for c in DASHBOARD_COLUMNS],
+            show="headings", height=14)
+        for key, heading, width in DASHBOARD_COLUMNS:
+            self.table.heading(key, text=heading)
+            self.table.column(key, width=width,
+                              anchor="w" if key == "date" else "e")
+        bar = ttk.Scrollbar(self, orient="vertical", command=self.table.yview)
+        self.table.configure(yscrollcommand=bar.set)
+        self.table.pack(side="left", fill="both", expand=True)
+        bar.pack(side="left", fill="y")
+
+        self.message = ttk.Label(master, text="")
+
+    def say(self, text, bad=False):
+        self.message.configure(text=text,
+                               foreground="#ff8a65" if bad else "#9aa3b2")
+
+    def reload(self):
+        from .attendance import estimate
+        from .reports import daily_counts
+
+        label = self.range_choice.get()
+        self.days = dict((name, days) for name, days in RANGES).get(label, 30)
+        self.rows = daily_counts(days=self.days)
+
+        self.table.delete(*self.table.get_children())
+        # Newest first: the day somebody is asking about is usually today.
+        for row in reversed(self.rows):
+            self.table.insert("", "end", values=(
+                row["date"], row["in"], row["out"], row["visits"],
+                row["at_least"], f"{row['agreement']:.2f}", row["peak"]))
+
+        total_in = sum(r["in"] for r in self.rows)
+        total_out = sum(r["out"] for r in self.rows)
+        overall = estimate(total_in, total_out)
+        self.totals["visits"].configure(text=str(overall["visits"]))
+        self.totals["in"].configure(text=str(total_in))
+        self.totals["out"].configure(text=str(total_out))
+        self.totals["agreement"].configure(text=f"{overall['agreement']:.2f}")
+        self.say(f"{len(self.rows)} day(s). "
+                 + ("Figures worth quoting." if overall["trustworthy"]
+                    else "In and out disagree; see 'Checking accuracy'."))
+
+    def default_filename(self):
+        from .reports import resolve_range
+
+        start, end = resolve_range(days=self.days)
+        return f"visitors_{start}_{end}.csv"
+
+    def write_csv(self, path, scope="All events"):
+        """Exactly the columns and rows both web downloads produce."""
+        import csv
+
+        from .exports import DAILY_COLUMNS, daily_row
+
+        with open(path, "w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(DAILY_COLUMNS)
+            for row in self.rows:
+                writer.writerow(daily_row(scope, row))
+        return len(self.rows)
+
+    def export(self):
+        """Ask where to put it, then write it.
+
+        A native window has no downloads folder and no browser to hand the
+        file to, so it asks. Cancelling is a normal answer, not an error.
+        """
+        from tkinter import filedialog
+
+        if not self.rows:
+            self.reload()
+        chosen = filedialog.asksaveasfilename(
+            parent=self,
+            title="Save the daily figures",
+            defaultextension=".csv",
+            initialfile=self.default_filename(),
+            filetypes=[("CSV", "*.csv"), ("All files", "*.*")],
+        )
+        if not chosen:
+            self.say("Export cancelled.")
+            return
+        try:
+            written = self.write_csv(chosen)
+        except OSError as error:
+            self.say(f"Could not write it: {error}", bad=True)
+            return
+        self.say(f"Wrote {written} day(s) to {chosen}")

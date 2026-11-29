@@ -7541,3 +7541,100 @@ class NativeSettingsPanelTests(TestCase):
         self.assertIn("def apply", source)
         self.assertIn("REGISTRY.stop(camera.pk)", source)
         self.assertIn("REGISTRY.start(camera)", source)
+
+
+@skipUnless(tk_is_usable(), "Tk needs a display")
+class NativeDashboardTests(TestCase):
+    """The figures, and getting them out, without a browser.
+
+    The native window could watch a camera and configure one, but the
+    numbers anybody actually asks for -- how many yesterday, send me the
+    spreadsheet -- still needed the web version.
+    """
+
+    def setUp(self):
+        import tkinter as tk
+
+        from counter.models import Camera, Crossing
+        from counter.native import NativeWindow
+
+        camera = Camera.objects.create(name="door", source="0")
+        now = timezone.now()
+        for i in range(9):
+            Crossing.objects.create(camera=camera, direction="in",
+                                    track_id=i, occurred_at=now)
+        for i in range(4):
+            Crossing.objects.create(camera=camera, direction="out",
+                                    track_id=50 + i, occurred_at=now)
+
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.addCleanup(self.root.destroy)
+        self.window = NativeWindow(self.root)
+        self.window.add_dashboard_tab()
+        self.panel = self.window.dashboard
+        self.root.update()
+
+    def test_it_shows_a_row_for_every_day_in_the_range(self):
+        self.assertEqual(len(self.panel.table.get_children()), 30)
+
+    def test_todays_figures_are_in_it(self):
+        today = timezone.localtime().date().isoformat()
+        rows = [self.panel.table.item(i)["values"]
+                for i in self.panel.table.get_children()]
+        row = next(r for r in rows if r[0] == today)
+        self.assertEqual(row[1], 9)       # in
+        self.assertEqual(row[2], 4)       # out
+
+    def test_the_headline_is_the_attendance_estimate(self):
+        # Nine in and four out: the larger is the figure to quote.
+        self.assertEqual(self.panel.totals["visits"].cget("text"), "9")
+        self.assertEqual(self.panel.totals["in"].cget("text"), "9")
+        self.assertEqual(self.panel.totals["out"].cget("text"), "4")
+
+    def test_it_says_when_the_figures_disagree(self):
+        self.assertIn("disagree", self.panel.message.cget("text"))
+
+    def test_it_says_when_they_agree(self):
+        from counter.models import Camera, Crossing
+
+        Crossing.objects.filter(direction="out").delete()
+        camera = Camera.objects.first()
+        for i in range(9):
+            Crossing.objects.create(camera=camera, direction="out",
+                                    track_id=90 + i, occurred_at=timezone.now())
+        self.panel.reload()
+        self.assertIn("worth quoting", self.panel.message.cget("text"))
+
+    def test_the_range_can_be_changed(self):
+        self.panel.range_choice.set("7 days")
+        self.panel.reload()
+        self.assertEqual(self.panel.days, 7)
+        self.assertEqual(len(self.panel.table.get_children()), 7)
+
+    def test_the_csv_is_the_same_one_the_web_version_sends(self):
+        # One definition of a day's figures, not a second that can drift.
+        with tempfile.TemporaryDirectory() as tmp:
+            native = pathlib.Path(tmp) / "native.csv"
+            self.panel.write_csv(native)
+            web = self.client.get("/api/v1/daily/?days=30&format=csv").content
+            self.assertEqual(native.read_bytes(), web)
+
+    def test_the_suggested_filename_carries_the_range(self):
+        name = self.panel.default_filename()
+        self.assertTrue(name.startswith("visitors_"))
+        self.assertTrue(name.endswith(".csv"))
+
+    def test_an_unwritable_destination_is_reported_not_raised(self):
+        self.panel.write_csv  # exists
+        with patch.object(self.panel, "write_csv",
+                          side_effect=OSError("read-only")):
+            with patch("tkinter.filedialog.asksaveasfilename",
+                       return_value="/nope/x.csv"):
+                self.panel.export()
+        self.assertIn("Could not write it", self.panel.message.cget("text"))
+
+    def test_cancelling_the_save_dialog_is_not_an_error(self):
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=""):
+            self.panel.export()
+        self.assertIn("cancelled", self.panel.message.cget("text"))
