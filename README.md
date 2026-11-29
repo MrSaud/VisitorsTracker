@@ -273,7 +273,7 @@ writes it. It reads the same report and writes the same columns as both
 web downloads, byte for byte, so there is one definition of a day's
 figures rather than a second that can drift.
 
-A Settings tab adds,
+Settings has two halves. Cameras adds,
 edits and starts cameras: name, source, active, line position and
 orientation, direction, and the four zoom values. Saving restarts that
 camera, because a worker reads its settings when it starts and the new
@@ -281,9 +281,16 @@ line would otherwise sit in the database doing nothing. Validation is the
 model's own, so a zoom box the wrong way up is refused here exactly as it
 is in the admin.
 
-Events, users, alerts and the CSV exports stay in the web version's admin.
-They are occasional, the admin does them properly, and rebuilding user
-management in Tk would be a lot of work for something touched twice a year.
+Events adds and edits events -- name, start and end in local time,
+capacity, which cameras they cover -- with "Run it now" and "End it now"
+for the common case of starting a day without typing times. Every crossing
+this app records is stamped with whichever event is running, so a window
+that could not make one could not set the thing up at all.
+
+Users, alerts and browsing individual crossings stay in the web version's
+admin. They are occasional, the admin does them properly, and rebuilding
+user management in Tk would be a lot of work for something touched twice a
+year.
 
 Tk because it is already inside the interpreter this app ships -- tkinter
 is in both frozen Pythons and Pillow is already a dependency, so the native

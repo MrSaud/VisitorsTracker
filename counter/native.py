@@ -15,6 +15,7 @@ and shows; it does not replace the place you add a camera.
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 import queue
 import threading
 import tkinter as tk
@@ -98,6 +99,7 @@ class NativeWindow:
         self.notebook.pack(fill="both", expand=True)
         # Built later, once Django is ready: they read the database.
         self.settings = None
+        self.events = None
         self.dashboard = None
 
         self.status = ttk.Label(root, text="starting", style="Caption.TLabel",
@@ -136,11 +138,21 @@ class NativeWindow:
         self.dashboard.reload()
 
     def add_settings_tab(self):
-        """The settings go last, so the pictures are the first thing seen."""
-        self.settings = SettingsPanel(self.notebook,
-                                      on_change=self.forget_views)
-        self.notebook.add(self.settings, text="Settings")
+        """Settings goes last, so the pictures are the first thing seen.
+
+        Cameras and Events sit side by side inside it. `self.settings`
+        stays the camera panel: it is what the rest of the window and the
+        tests reach for.
+        """
+        holder = ttk.Notebook(self.notebook)
+        self.settings = SettingsPanel(holder, on_change=self.forget_views)
+        self.events = EventSettings(holder)
+        holder.add(self.settings, text="Cameras")
+        holder.add(self.events, text="Events")
+        self.notebook.add(holder, text="Settings")
+        self.settings_holder = holder
         self.settings.reload()
+        self.events.reload()
 
     def forget_views(self):
         """Drop the camera tabs so they are rebuilt from what is running.
@@ -643,3 +655,268 @@ class DashboardPanel(ttk.Frame):
             self.say(f"Could not write it: {error}", bad=True)
             return
         self.say(f"Wrote {written} day(s) to {chosen}")
+
+
+# ---------------------------------------------------------------------------
+# events
+# ---------------------------------------------------------------------------
+
+EVENT_FIELDS = [
+    ("name", "Name", "text"),
+    ("starts_at", "Starts (YYYY-MM-DD HH:MM)", "datetime"),
+    ("ends_at", "Ends (YYYY-MM-DD HH:MM)", "datetime"),
+    ("capacity", "Capacity (blank for none)", "optional_int"),
+    ("is_active", "Attribute crossings to it", "bool"),
+    ("notes", "Notes", "text"),
+]
+
+STAMP = "%Y-%m-%d %H:%M"
+
+
+def parse_stamp(raw):
+    """A local date and time from what somebody typed, or None."""
+    from django.utils import timezone
+
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    for shape in (STAMP, "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+        try:
+            naive = datetime.strptime(raw, shape)
+        except ValueError:
+            continue
+        # Typed times are local times; storing them as UTC would shift an
+        # event by the offset and quietly mis-stamp every crossing in it.
+        return timezone.make_aware(naive, timezone.get_current_timezone())
+    return None
+
+
+def show_stamp(value):
+    from django.utils import timezone
+
+    if value is None:
+        return ""
+    return timezone.localtime(value).strftime(STAMP)
+
+
+class EventSettings(ttk.Frame):
+    """Add and edit events, and see which one is running.
+
+    Every crossing this app has recorded is stamped with an event, so a
+    window that cannot make one cannot set the thing up at all.
+    """
+
+    def __init__(self, master):
+        super().__init__(master, padding=14)
+        self.event_id = None
+        self.values = {}
+
+        top = ttk.Frame(self)
+        top.pack(fill="x", pady=(0, 12))
+        ttk.Label(top, text="Event", style="Caption.TLabel").pack(side="left")
+        self.chooser = ttk.Combobox(top, state="readonly", width=34)
+        self.chooser.pack(side="left", padx=8)
+        self.chooser.bind("<<ComboboxSelected>>", lambda _e: self.load_selected())
+        ttk.Button(top, text="Add an event", command=self.add_event).pack(side="left")
+        ttk.Button(top, text="Reload", command=self.reload).pack(side="left", padx=6)
+
+        form = ttk.Frame(self)
+        form.pack(fill="x")
+        for row, (field, label, kind) in enumerate(EVENT_FIELDS):
+            ttk.Label(form, text=label, style="Caption.TLabel").grid(
+                row=row, column=0, sticky="w", pady=3, padx=(0, 10))
+            if kind == "bool":
+                var = tk.BooleanVar()
+                widget = ttk.Checkbutton(form, variable=var)
+            else:
+                var = tk.StringVar()
+                widget = ttk.Entry(form, textvariable=var, width=44)
+            widget.grid(row=row, column=1, sticky="w", pady=3)
+            self.values[field] = var
+
+        ttk.Label(form, text="Cameras", style="Caption.TLabel").grid(
+            row=len(EVENT_FIELDS), column=0, sticky="nw", pady=(8, 3), padx=(0, 10))
+        holder = ttk.Frame(form)
+        holder.grid(row=len(EVENT_FIELDS), column=1, sticky="w", pady=(8, 3))
+        self.camera_box = tk.Listbox(holder, selectmode="multiple", height=4,
+                                     width=40, exportselection=False,
+                                     background="#171a21", foreground="#e8eaed",
+                                     highlightthickness=0, borderwidth=0)
+        self.camera_box.pack()
+        ttk.Label(holder, text="Select none to count every camera.",
+                  style="Caption.TLabel").pack(anchor="w")
+
+        buttons = ttk.Frame(self)
+        buttons.pack(fill="x", pady=(14, 0))
+        ttk.Button(buttons, text="Save", command=self.save).pack(side="left")
+        ttk.Button(buttons, text="Undo changes",
+                   command=self.load_selected).pack(side="left", padx=8)
+        ttk.Button(buttons, text="Run it now", command=self.run_now).pack(side="left")
+        ttk.Button(buttons, text="End it now", command=self.end_now).pack(side="left", padx=8)
+
+        self.message = ttk.Label(self, text="", style="Caption.TLabel",
+                                 wraplength=620, justify="left")
+        self.message.pack(fill="x", pady=(10, 0))
+
+    # -- data ------------------------------------------------------------
+
+    def say(self, text, bad=False):
+        self.message.configure(text=text,
+                               foreground="#ff8a65" if bad else "#9aa3b2")
+
+    def label_for(self, event):
+        from django.utils import timezone
+
+        mark = " -- RUNNING NOW" if event.is_running(timezone.now()) else ""
+        return f"{event.pk}: {event.name}{mark}"
+
+    def reload(self, select=None):
+        from .models import Camera, Event
+
+        events = list(Event.objects.order_by("-starts_at"))
+        self.chooser["values"] = [self.label_for(e) for e in events]
+
+        self.cameras = list(Camera.objects.order_by("pk"))
+        self.camera_box.delete(0, "end")
+        for camera in self.cameras:
+            self.camera_box.insert("end", f"{camera.pk}: {camera.name}")
+
+        if not events:
+            self.say("No events yet. Add one: crossings are stamped with "
+                     "whichever event is running when they happen.")
+            return
+        wanted = select if select is not None else self.event_id
+        ids = [e.pk for e in events]
+        self.chooser.current(ids.index(wanted) if wanted in ids else 0)
+        self.load_selected()
+
+    def load_selected(self):
+        from .models import Event
+
+        choice = self.chooser.get()
+        if not choice:
+            return
+        self.event_id = int(choice.split(":", 1)[0])
+        try:
+            event = Event.objects.prefetch_related("cameras").get(pk=self.event_id)
+        except Event.DoesNotExist:
+            self.reload()
+            self.say("That event has gone.", bad=True)
+            return
+
+        self.values["name"].set(event.name)
+        self.values["starts_at"].set(show_stamp(event.starts_at))
+        self.values["ends_at"].set(show_stamp(event.ends_at))
+        self.values["capacity"].set("" if event.capacity is None
+                                    else str(event.capacity))
+        self.values["is_active"].set(event.is_active)
+        self.values["notes"].set(event.notes or "")
+
+        chosen = {c.pk for c in event.cameras.all()}
+        self.camera_box.selection_clear(0, "end")
+        for index, camera in enumerate(self.cameras):
+            if camera.pk in chosen:
+                self.camera_box.selection_set(index)
+        self.say("")
+
+    # -- actions ---------------------------------------------------------
+
+    def add_event(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+        from .models import Event
+
+        now = timezone.now().replace(second=0, microsecond=0)
+        event = Event.objects.create(
+            name="New event", starts_at=now, ends_at=now + timedelta(hours=8),
+            is_active=False)
+        self.reload(select=event.pk)
+        self.say("Added, starting now and running for eight hours. Set the "
+                 "name and times, then tick 'Attribute crossings to it'.")
+
+    def save(self):
+        from django.core.exceptions import ValidationError
+
+        from .models import Event
+
+        if self.event_id is None:
+            self.say("Nothing to save.", bad=True)
+            return
+        try:
+            event = Event.objects.get(pk=self.event_id)
+        except Event.DoesNotExist:
+            self.reload()
+            self.say("That event has gone -- something else deleted it.", bad=True)
+            return
+
+        event.name = self.values["name"].get().strip()
+        event.notes = self.values["notes"].get().strip()
+        event.is_active = bool(self.values["is_active"].get())
+
+        for field in ("starts_at", "ends_at"):
+            raw = self.values[field].get()
+            when = parse_stamp(raw)
+            if when is None:
+                self.say(f"{field.replace('_', ' ')}: '{raw}' is not a date "
+                         f"and time. Use 2026-11-30 09:00.", bad=True)
+                return
+            setattr(event, field, when)
+
+        capacity = self.values["capacity"].get().strip()
+        if capacity:
+            if not capacity.isdigit():
+                self.say(f"Capacity: '{capacity}' is not a whole number.",
+                         bad=True)
+                return
+            event.capacity = int(capacity)
+        else:
+            event.capacity = None
+
+        try:
+            event.full_clean(exclude=["cameras"])
+        except ValidationError as error:
+            self.say("; ".join(f"{field}: {' '.join(messages)}"
+                               for field, messages in error.message_dict.items()),
+                     bad=True)
+            return
+
+        event.save()
+        picked = [self.cameras[i].pk for i in self.camera_box.curselection()]
+        event.cameras.set(picked)
+
+        scope = (f"{len(picked)} camera(s)" if picked else "every camera")
+        self.reload(select=event.pk)
+        self.say(f"Saved. Covers {scope}. "
+                 + ("Running now." if event.is_running() else "Not running now."))
+
+    def run_now(self):
+        """Make this the event crossings are stamped with, from this moment."""
+        from datetime import timedelta
+
+        from django.utils import timezone
+        from .models import Event
+
+        if self.event_id is None:
+            return
+        event = Event.objects.get(pk=self.event_id)
+        now = timezone.now().replace(second=0, microsecond=0)
+        event.starts_at = now
+        if event.ends_at <= now:
+            event.ends_at = now + timedelta(hours=8)
+        event.is_active = True
+        event.save()
+        self.reload(select=event.pk)
+        self.say("Running from now. Crossings will be stamped with it.")
+
+    def end_now(self):
+        from django.utils import timezone
+        from .models import Event
+
+        if self.event_id is None:
+            return
+        event = Event.objects.get(pk=self.event_id)
+        event.ends_at = timezone.now().replace(second=0, microsecond=0)
+        event.save()
+        self.reload(select=event.pk)
+        self.say("Ended. Crossings from now on are not stamped with it.")

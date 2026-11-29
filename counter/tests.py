@@ -7638,3 +7638,151 @@ class NativeDashboardTests(TestCase):
         with patch("tkinter.filedialog.asksaveasfilename", return_value=""):
             self.panel.export()
         self.assertIn("cancelled", self.panel.message.cget("text"))
+
+
+@skipUnless(tk_is_usable(), "Tk needs a display")
+class NativeEventSettingsTests(TestCase):
+    """Events in the native window.
+
+    Every crossing this app has recorded is stamped with an event, so a
+    window that cannot make one cannot set the thing up at all.
+    """
+
+    def setUp(self):
+        import tkinter as tk
+
+        from counter.models import Camera
+        from counter.native import NativeWindow
+
+        self.front = Camera.objects.create(name="Front", source="0")
+        self.side = Camera.objects.create(name="Side", source="1")
+
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.addCleanup(self.root.destroy)
+        self.window = NativeWindow(self.root)
+        self.window.add_settings_tab()
+        self.panel = self.window.events
+        self.root.update()
+
+    def message(self):
+        return self.panel.message.cget("text")
+
+    def fill(self, **values):
+        for field, value in values.items():
+            self.panel.values[field].set(value)
+
+    def test_cameras_and_events_sit_side_by_side(self):
+        holder = self.window.settings_holder
+        tabs = [holder.tab(i, "text") for i in range(holder.index("end"))]
+        self.assertEqual(tabs, ["Cameras", "Events"])
+
+    def test_an_event_can_be_added_and_named(self):
+        from counter.models import Event
+
+        self.panel.add_event()
+        self.fill(name="Open day", starts_at="2026-12-01 09:00",
+                  ends_at="2026-12-01 17:00", capacity="250", is_active=True)
+        self.panel.save()
+
+        event = Event.objects.get()
+        self.assertEqual(event.name, "Open day")
+        self.assertEqual(event.capacity, 250)
+        self.assertTrue(event.is_active)
+
+    def test_times_go_in_and_come_back_as_local_time(self):
+        # Stored as UTC; typed and shown local. Getting this wrong shifts
+        # an event by the offset and mis-stamps every crossing in it.
+        self.panel.add_event()
+        self.fill(name="E", starts_at="2026-12-01 09:00",
+                  ends_at="2026-12-01 17:00")
+        self.panel.save()
+        self.panel.load_selected()
+        self.assertEqual(self.panel.values["starts_at"].get(), "2026-12-01 09:00")
+        self.assertEqual(self.panel.values["ends_at"].get(), "2026-12-01 17:00")
+
+    def test_a_date_it_cannot_read_is_refused_with_an_example(self):
+        self.panel.add_event()
+        self.fill(starts_at="next tuesday")
+        self.panel.save()
+        self.assertIn("not a date", self.message())
+        self.assertIn("2026-", self.message())
+
+    def test_the_model_s_own_rule_about_ending_is_enforced(self):
+        self.panel.add_event()
+        self.fill(name="E", starts_at="2026-12-01 17:00",
+                  ends_at="2026-12-01 09:00")
+        self.panel.save()
+        self.assertIn("must end after it starts", self.message())
+
+    def test_capacity_may_be_blank_but_not_nonsense(self):
+        from counter.models import Event
+
+        self.panel.add_event()
+        self.fill(name="E", starts_at="2026-12-01 09:00",
+                  ends_at="2026-12-01 17:00", capacity="lots")
+        self.panel.save()
+        self.assertIn("not a whole number", self.message())
+
+        self.fill(capacity="")
+        self.panel.save()
+        self.assertIsNone(Event.objects.get().capacity)
+
+    def test_cameras_can_be_scoped_or_left_to_mean_all(self):
+        from counter.models import Event
+
+        self.panel.add_event()
+        self.fill(name="E", starts_at="2026-12-01 09:00",
+                  ends_at="2026-12-01 17:00")
+        self.panel.camera_box.selection_set(0)
+        self.panel.save()
+        self.assertEqual([c.name for c in Event.objects.get().cameras.all()],
+                         ["Front"])
+        self.assertIn("1 camera", self.message())
+
+        self.panel.camera_box.selection_clear(0, "end")
+        self.panel.save()
+        self.assertEqual(Event.objects.get().cameras.count(), 0)
+        self.assertIn("every camera", self.message())
+
+    def test_run_it_now_really_makes_crossings_belong_to_it(self):
+        # The point of the button: not editing a row, changing what the
+        # counting attributes crossings to.
+        from counter.models import active_event_for
+
+        self.panel.add_event()
+        self.fill(name="Open day", starts_at="2026-12-01 09:00",
+                  ends_at="2026-12-01 17:00")
+        self.panel.save()
+        self.assertIsNone(active_event_for(self.front))
+
+        self.panel.run_now()
+        event = active_event_for(self.front)
+        self.assertIsNotNone(event)
+        self.assertEqual(event.name, "Open day")
+        self.assertIn("RUNNING NOW", self.panel.chooser.get())
+
+    def test_end_it_now_stops_the_stamping(self):
+        from counter.models import active_event_for
+
+        self.panel.add_event()
+        self.fill(name="E", starts_at="2026-12-01 09:00",
+                  ends_at="2026-12-01 17:00")
+        self.panel.save()
+        self.panel.run_now()
+        self.assertIsNotNone(active_event_for(self.front))
+
+        self.panel.end_now()
+        self.assertIsNone(active_event_for(self.front))
+
+    def test_it_says_what_to_do_when_there_are_none(self):
+        self.panel.reload()
+        self.assertIn("No events yet", self.message())
+
+    def test_an_event_deleted_elsewhere_is_explained(self):
+        from counter.models import Event
+
+        self.panel.add_event()
+        Event.objects.all().delete()
+        self.panel.save()
+        self.assertIn("gone", self.message())
