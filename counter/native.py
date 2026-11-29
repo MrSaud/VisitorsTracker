@@ -300,6 +300,14 @@ class FormPanel(QtWidgets.QWidget):
             elif kind == "choice":
                 widget = QtWidgets.QComboBox()
                 widget.addItems(["horizontal", "vertical"])
+            elif kind == "datetime":
+                # A calendar rather than a typed date: picking a day off a
+                # month is quicker than remembering the format, and the
+                # widget cannot hold a date that does not exist.
+                widget = QtWidgets.QDateTimeEdit()
+                widget.setCalendarPopup(True)
+                widget.setDisplayFormat("yyyy-MM-dd HH:mm")
+                widget.setMinimumWidth(240)
             else:
                 widget = QtWidgets.QLineEdit()
                 widget.setMinimumWidth(320)
@@ -313,6 +321,10 @@ class FormPanel(QtWidgets.QWidget):
         widget = self.widgets[field]
         if isinstance(widget, QtWidgets.QCheckBox):
             return widget.isChecked()
+        if isinstance(widget, QtWidgets.QDateTimeEdit):
+            # Still a string, so everything downstream reads the same
+            # whether the value was picked or typed.
+            return widget.dateTime().toString(QT_STAMP)
         if isinstance(widget, QtWidgets.QComboBox):
             return widget.currentText()
         return widget.text()
@@ -321,6 +333,11 @@ class FormPanel(QtWidgets.QWidget):
         widget = self.widgets[field]
         if isinstance(widget, QtWidgets.QCheckBox):
             widget.setChecked(bool(value))
+        elif isinstance(widget, QtWidgets.QDateTimeEdit):
+            when = QtCore.QDateTime.fromString(str(value or ""), QT_STAMP)
+            if not when.isValid():
+                when = QtCore.QDateTime.currentDateTime()
+            widget.setDateTime(when)
         elif isinstance(widget, QtWidgets.QComboBox):
             widget.setCurrentText(str(value))
         else:
@@ -457,14 +474,16 @@ class CameraSettings(FormPanel):
 
 EVENT_FIELDS = [
     ("name", "Name", "text"),
-    ("starts_at", "Starts (YYYY-MM-DD HH:MM)", "datetime"),
-    ("ends_at", "Ends (YYYY-MM-DD HH:MM)", "datetime"),
+    ("starts_at", "Starts", "datetime"),
+    ("ends_at", "Ends", "datetime"),
     ("capacity", "Capacity (blank for none)", "optional_int"),
     ("is_active", "Attribute crossings to it", "bool"),
     ("notes", "Notes", "text"),
 ]
 
 STAMP = "%Y-%m-%d %H:%M"
+# The same shape in Qt's own notation, for the calendar fields.
+QT_STAMP = "yyyy-MM-dd HH:mm"
 
 
 def parse_stamp(raw):

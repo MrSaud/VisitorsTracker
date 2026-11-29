@@ -297,7 +297,8 @@ line would otherwise sit in the database doing nothing. Validation is the
 model's own, so a zoom box the wrong way up is refused here exactly as it
 is in the admin.
 
-Events adds and edits events -- name, start and end in local time,
+Events adds and edits events -- name, start and end picked from a
+calendar in local time,
 capacity, which cameras they cover -- with "Run it now" and "End it now"
 for the common case of starting a day without typing times. Every crossing
 this app records is stamped with whichever event is running, so a window

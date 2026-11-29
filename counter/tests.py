@@ -7619,12 +7619,30 @@ class NativeSettingsTests(TestCase):
         self.events.load_selected()
         self.assertEqual(self.events.get("starts_at"), "2026-12-01 09:00")
 
-    def test_a_date_it_cannot_read_is_refused_with_an_example(self):
+    def test_the_dates_are_calendars_that_cannot_hold_nonsense(self):
+        # They used to be text fields that had to be refused after the
+        # fact. A calendar cannot be set to a day that does not exist, so
+        # the error it guarded against is no longer reachable.
+        from PySide6 import QtWidgets
+
         self.events.add_new()
-        self.events.set("starts_at", "next tuesday")
-        self.events.save()
-        self.assertIn("not a date", self.status())
-        self.assertIn("2026-", self.status())
+        for field in ("starts_at", "ends_at"):
+            widget = self.events.widgets[field]
+            self.assertIsInstance(widget, QtWidgets.QDateTimeEdit)
+            self.assertTrue(widget.calendarPopup())
+
+        self.events.set("starts_at", "not a date at all")
+        picked = self.events.get("starts_at")
+        self.assertRegex(picked, r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
+
+    def test_a_typed_date_the_parser_rejects_is_still_guarded(self):
+        # The widget makes this unreachable from the interface, but the
+        # guard stays: nothing else should be able to write a bad date in.
+        from counter.native import parse_stamp
+
+        self.assertIsNone(parse_stamp("next tuesday"))
+        self.assertIsNone(parse_stamp(""))
+        self.assertIsNotNone(parse_stamp("2026-12-01 09:00"))
 
     def test_an_event_ending_before_it_starts_is_refused(self):
         self.events.add_new()
